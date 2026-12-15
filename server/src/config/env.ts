@@ -10,11 +10,32 @@ import { z } from "zod";
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 
 const PORT_RULE = "must be an integer between 1 and 65535";
+const JWT_SECRET_MIN_LENGTH = 43; // 256 bits as base64url (D5)
+const DEFAULT_APP_ORIGIN = "http://localhost:5173"; // the Vite dev server (D9)
 
 function isPostgresUrl(value: string): boolean {
   if (!URL.canParse(value)) return false;
   const { protocol } = new URL(value);
   return protocol === "postgresql:" || protocol === "postgres:";
+}
+
+function isPlaceholderSecret(value: string): boolean {
+  return value.includes("CHANGE_ME") || value === "your-secret-key-here";
+}
+
+// A bare http(s) origin: scheme, host and optional port only. A lone trailing
+// "/" is allowed because URL always reports at least "/" as the path.
+function isBareHttpOrigin(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (
+    (url.protocol === "http:" || url.protocol === "https:") &&
+    url.username === "" &&
+    url.password === "" &&
+    url.pathname === "/" &&
+    url.search === "" &&
+    url.hash === ""
+  );
 }
 
 // The variables the Prisma CLI and the database test setup need. Nothing else
@@ -38,17 +59,46 @@ const databaseEnvSchema = z.object({
 });
 
 // Everything the running server needs: the database variables plus app-only ones.
-const envSchema = databaseEnvSchema.extend({
-  PORT: z.preprocess(
-    emptyToUndefined,
-    z.coerce
-      .number({ error: PORT_RULE })
-      .int({ error: PORT_RULE })
-      .min(1, { error: PORT_RULE })
-      .max(65535, { error: PORT_RULE })
-      .default(5050),
-  ),
-});
+const envSchema = databaseEnvSchema
+  .extend({
+    PORT: z.preprocess(
+      emptyToUndefined,
+      z.coerce
+        .number({ error: PORT_RULE })
+        .int({ error: PORT_RULE })
+        .min(1, { error: PORT_RULE })
+        .max(65535, { error: PORT_RULE })
+        .default(5050),
+    ),
+    // Signs session tokens. Custom messages only, so the value is never echoed.
+    JWT_SECRET: z.preprocess(
+      emptyToUndefined,
+      z
+        .string({ error: "is required (see server/.env.example)" })
+        .min(JWT_SECRET_MIN_LENGTH, {
+          error: `must be at least ${JWT_SECRET_MIN_LENGTH} characters (see server/.env.example)`,
+        })
+        .refine((value) => !isPlaceholderSecret(value), { error: "must not be a placeholder value" }),
+    ),
+    // The browser origin allowed to call the API, stored as e.g. "https://example.com".
+    APP_ORIGIN: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .refine(isBareHttpOrigin, {
+          error: "must be a bare http(s) origin such as https://example.com (no path, query or credentials)",
+        })
+        .transform((value) => new URL(value).origin)
+        .optional(),
+    ),
+  })
+  // APP_ORIGIN depends on NODE_ENV: required in production, a local default elsewhere.
+  .superRefine((env, ctx) => {
+    if (env.NODE_ENV === "production" && env.APP_ORIGIN === undefined) {
+      ctx.addIssue({ code: "custom", path: ["APP_ORIGIN"], message: "is required when NODE_ENV=production" });
+    }
+  })
+  .transform((env) => ({ ...env, APP_ORIGIN: env.APP_ORIGIN ?? DEFAULT_APP_ORIGIN }));
 
 export type DatabaseEnv = z.infer<typeof databaseEnvSchema>;
 export type Env = z.infer<typeof envSchema>;

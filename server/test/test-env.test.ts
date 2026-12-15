@@ -45,6 +45,15 @@ describe("loadTestEnv", () => {
     expect(loadTestEnv(serverDir).DATABASE_URL).toBe(TEST_URL);
   });
 
+  it("loads a .env.test with no JWT_SECRET, even when none is set in the shell", () => {
+    // JWT_SECRET is app-only (D5): the integration setup must never need it.
+    vi.stubEnv("JWT_SECRET", undefined);
+    writeEnv(".env", DEV_URL, "development");
+    writeFileSync(join(serverDir, ".env"), "JWT_SECRET=CHANGE_ME\n", { flag: "a" });
+    writeEnv(".env.test", TEST_URL);
+    expect(loadTestEnv(serverDir)).toEqual({ DATABASE_URL: TEST_URL });
+  });
+
   it("fails clearly when .env.test is missing, without using the shell URL", () => {
     vi.stubEnv("DATABASE_URL", DEV_URL);
     expect(() => loadTestEnv(serverDir)).toThrow(/"\.env\.test" was not found/);

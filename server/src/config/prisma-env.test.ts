@@ -203,6 +203,15 @@ describe("loadPrismaDatabaseUrl", () => {
       expect(loadPrismaDatabaseUrl(configDir, ".env.test")).toBe(TEST_URL);
     });
 
+    it("loads a .env.test with no JWT_SECRET while .env has invalid JWT_SECRET and APP_ORIGIN", () => {
+      writeEnv(".env", DEV_URL);
+      appendLine(".env", "JWT_SECRET=CHANGE_ME");
+      appendLine(".env", "APP_ORIGIN=http://localhost:5173/path");
+      writeEnv(".env.test", TEST_URL);
+      expect(loadPrismaDatabaseUrl(configDir, ".env.test")).toBe(TEST_URL);
+      expect(loadPrismaDatabaseUrl(configDir, ".env")).toBe(DEV_URL);
+    });
+
     it("still runs the .env.test same-database check when .env has an invalid app-only variable", () => {
       writeEnv(".env", DEV_URL);
       appendLine(".env", "PORT=abc");
