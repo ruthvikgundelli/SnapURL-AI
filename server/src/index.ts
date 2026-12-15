@@ -15,6 +15,20 @@ function readPort(): number {
 
 const port = readPort();
 
-createApp().listen(port, () => {
+// Express 5 calls this callback on success AND on failure (e.g. EADDRINUSE),
+// passing the error as the first argument, so it must be checked.
+createApp().listen(port, (error) => {
+  if (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const reason =
+      code === "EADDRINUSE"
+        ? `port ${port} is already in use. Stop the other process or set PORT to a free port.`
+        : error.message;
+    console.error(`Failed to start SnapURL-AI server: ${reason}`);
+    // Nothing else keeps the process alive, so it exits with this failure code.
+    process.exitCode = 1;
+    return;
+  }
+
   console.log(`SnapURL-AI server listening on http://localhost:${port}`);
 });
