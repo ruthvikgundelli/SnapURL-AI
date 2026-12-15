@@ -1,3 +1,9 @@
+# Coding Style & Size Constraints
+- **Minimal diffs only:** Make the smallest possible change to solve the task. Never rewrite entire files or refactor untouched code.
+- **Size guidance:** In new production modules, aim for functions under about 25 lines and files under about 150 lines. Exceed them when splitting would make the code harder to understand, and never split a coherent module just to meet a line count. Tests, configuration and generated files are exempt. Existing code is not refactored to meet these numbers.
+- **No over-engineering (YAGNI):** Do not add unrequested abstractions, helper classes, custom error wrappers, or speculative features.
+- **Ask before creating files:** Never create new files unless explicitly instructed.
+
 # SnapURL-AI
 
 ## Project Overview

@@ -1,13 +1,13 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-16 · Branch: `develop` @ `b5d1561` · 15 commits ahead of `origin/develop` (not pushed)
+Last updated: 2026-12-16 · Branch: `develop` @ `f6d3382` · 23 commits ahead of `origin/develop` (not pushed)
 
 ## Milestones
 | # | Milestone | Status |
 |---|---|---|
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
-| 2 | Authentication | Next: needs a plan first |
+| 2 | Authentication | In progress: Tasks 0–5 committed; Task 6 (rate limiting) next, not started |
 | 3–7 | Links, analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -24,9 +24,36 @@ Last updated: 2026-12-16 · Branch: `develop` @ `b5d1561` · 15 commits ahead of
 - Added a `// shortcut:` comment in `server/src/config/prisma-env.ts` and a matching README note (Important #2). No runtime behaviour changed.
 - Re-checked: server typecheck ✅. The full Task 7 suite was not re-run for this comment-and-docs change.
 
-## Do before or at the start of Milestone 2
-1. Prisma CLI validates the full app env schema (`server/src/config/prisma-env.ts`). Narrow it to DATABASE_URL + NODE_ENV before adding JWT_SECRET, test-first.
-2. `server/.env.example`: the `.env.test` comment must say to set NODE_ENV=test.
+## Milestone 2 progress
+Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feigenbaum-of-cfc98f91-4267-4165-b37f-f9770eaf4d69.md`. D1–D4 approved; Task 4 decisions approved (below); other D-decisions are proposals to confirm at the task that needs each.
+- Task 0 `2dfa135`: Prisma CLI validates only DATABASE_URL + NODE_ENV; `.env.example` says `.env.test` needs NODE_ENV=test.
+- Task 1 `a789d09`: error handler never leaks error details (`src/errors/describe-error.ts`).
+- Task 2 `f14eaaa`: `src/auth/password.ts`, scrypt N=2^17 r=8 p=1, 16-byte salt, timing-safe compare, concurrency cap.
+- Task 3 `a0ecbc2` "feat(db): add users.token_version for session revocation": INTEGER NOT NULL DEFAULT 0 + CHECK `users_token_version_nonnegative_chk` (>= 0). Migration applied to `snapurl_dev` and `snapurl_test`.
+- Verified with the Task 3 changes: typecheck ✅, build ✅, unit 154/154 ✅, integration 19/19 ✅.
+- Task 4 `9caddeb` "feat(auth): validate app-only JWT settings and sign session tokens with jose": `JWT_SECRET` and `APP_ORIGIN` in the app schema only (`src/config/env.ts`); `src/auth/tokens.ts` signs HS256 session tokens and verifies them with jose plus an independent Zod claim check; `jose` pinned at 6.3.1.
+- Verified with the Task 4 changes: unit 215/215 ✅, integration 19/19 ✅, typecheck ✅, build ✅. Manual checks ✅: `db:generate`, `db:migrate:test` (no pending), integration without `JWT_SECRET`, `npm run dev` starts, and it refuses to start with an empty `JWT_SECRET` (safe message, no value shown).
+- Task 4 decisions (approved):
+  - D3: `jose`, HS256 only, with independent Zod claim validation.
+  - D5: strong app-only `JWT_SECRET`, minimum 43 characters, placeholders rejected.
+  - D6: seven-day token lifetime.
+  - D7: fixed issuer `snapurl-api`, audience `snapurl-web`, five-second clock tolerance.
+  - D9 (Task 4 part): `APP_ORIGIN` defaults to `http://localhost:5173` outside production and is required in production; validated and normalized as a bare origin.
+  - D17: exact dependency pin `jose@6.3.1`.
+- Applied in `CLAUDE.md` (working tree, not yet committed): the size limits are now guidance for new production modules (functions about 25 lines, files about 150), exceeded when splitting would hurt readability; tests, configuration and generated files are exempt; existing code is not refactored to meet them.
+- Task 5 plan (simplified from Revision 3): `~/.claude/plans/pasted-content-id-ae79-we-are-rustling-glacier-of-cd64afbf-9126-4c1b-9d48-ce786f6f1c5c.md`. Built in five stages, each reviewed before the next.
+- Task 5 `5ace4e6` "feat(auth): add session cookie, CSRF guard and request validation": `src/auth/cookies.ts`, `src/security/csrf-guard.ts`, `src/auth/auth-schemas.ts`, with unit tests.
+- Task 5 `f6d3382` "feat(auth): add register, login, logout and me endpoints": `src/auth/auth-service.ts`, `src/auth/require-auth.ts`, `src/routes/auth.ts`, `src/types/express.d.ts`; `app.ts` takes an `auth` config and mounts the CSRF guard on `/api`; `index.ts` builds it from the validated env; README Authentication section.
+- Endpoints: `POST /api/auth/register` (201), `POST /api/auth/login` (200; 401 for wrong password or unknown email), `POST /api/auth/logout` (204, always), `GET /api/auth/me` (200, or 401 and the cookie cleared).
+- Task 5 verification (reported by Claude, run locally at the final working tree before `f6d3382`): integration 38/38 ✅, unit 238/238 ✅, typecheck ✅, build ✅, `git diff --check` clean. 17 live curl checks against `npm run dev` all gave the expected status: register 201, duplicate 409, login 200/401/401, `/me` 200/401, logout without Origin 403, foreign Origin 403, logout 204 revoking both sessions, malformed JSON 400, oversized body 413, invalid body 400.
+- Task 5 decisions (approved):
+  - D8: cookie `snapurl_session`, `HttpOnly`, `SameSite=Lax`, `Path=/`, seven-day `Max-Age`, `Secure` only in production; clearing uses the same options without `Max-Age`.
+  - D9: unsafe `/api` requests need an `Origin` exactly equal to `APP_ORIGIN`; `Sec-Fetch-Site` `cross-site`/`none` rejected; no CORS; no 415 content-type rule.
+  - D10: duplicate email returns 409.
+  - D12: registration logs the user in.
+  - D14: logout revokes every session of the user (increments `token_version`).
+  - Login timing: unknown emails still verify against `DUMMY_PASSWORD_HASH`; this reduces the obvious timing difference but is not exactly constant-time.
+- Next: Task 6, rate limiting. Not started.
 
 ## Deferred (with when)
 - Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 step 10 bounded drain
@@ -34,8 +61,14 @@ Last updated: 2026-12-16 · Branch: `develop` @ `b5d1561` · 15 commits ahead of
 - IP-column test regex too broad (`schema.int.test.ts:141`): next change to `clicks`
 - Unfailable NODE_ENV check in `test/global-setup.ts`; `.env.test`-only name match in `prisma-env.ts`: later test cleanup
 - Prisma CLI can't use a process-env DATABASE_URL (Railway): before deployment, Milestone 7
-- Milestone 3 plan: carry /api/health/db into createApiRouter; "only route" wording stale
+- Milestone 3 plan (frozen, `~/.claude/plans/stay-in-plan-mode-woolly-fog-of-ac99d3e6-6036-44fc-83ff-f831f3cb5a18.md`): carry /api/health/db into createApiRouter; "only route" wording stale
+- `describeError` allowlist: checked in Task 5; the auth routes turn expected errors into 409/401/503 themselves, so no change was needed. Revisit if a new error type reaches `errorHandler`
+- Raising scrypt minimum cost later rejects older hashes: needs a rehash-on-login plan
+- scrypt memory: about 128 MiB per hash, at most 2 at once (Task 2 benchmark: peak RSS +257 MiB at concurrency 2); measure and tune concurrency for the container at Milestone 7
 - Prod `postinstall` needs `prisma` devDependency; Vite proxy port hard-coded; POSIX-only scripts: Milestone 7
+
+## Optional cleanup (not blockers)
+- `snapurl_dev` has one throwaway account from the Task 5 curl checks, `demo-1797375687@example.com`; delete it if you want a clean dev database
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
@@ -44,3 +77,4 @@ Last updated: 2026-12-16 · Branch: `develop` @ `b5d1561` · 15 commits ahead of
 
 ## Working rules
 See CLAUDE.md: explicit staging by path, full diff and approval before every commit, no Co-Authored-By, never push without approval.
+- Practical engineering philosophy: prioritise working functionality, readable code and meaningful tests; avoid unnecessary abstractions and speculative edge-case machinery.
