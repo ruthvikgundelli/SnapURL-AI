@@ -1,6 +1,6 @@
 import { createApp } from "./app.js";
 
-const DEFAULT_PORT = 5000;
+const DEFAULT_PORT = 5050;
 
 function readPort(): number {
   const raw = process.env.PORT;
