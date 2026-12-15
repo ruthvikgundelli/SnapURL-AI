@@ -65,6 +65,29 @@ describe("database schema (users, links, clicks)", () => {
       await createUser();
       await expectPrismaError(createUser(), "P2002");
     });
+
+    it("gives a new user tokenVersion 0", async () => {
+      const created = await createUser();
+      expect(created.tokenVersion).toBe(0);
+    });
+
+    it("increments tokenVersion by 1 with { increment: 1 }", async () => {
+      const user = await createUser();
+      const updated = await prisma.user.update({
+        where: { id: user.id },
+        data: { tokenVersion: { increment: 1 } },
+      });
+      expect(updated.tokenVersion).toBe(1);
+    });
+
+    it("rejects a negative tokenVersion (CHECK users_token_version_nonnegative_chk)", async () => {
+      const user = await createUser();
+      await expectPrismaError(
+        prisma.user.update({ where: { id: user.id }, data: { tokenVersion: -1 } }),
+        "P2039",
+        "users_token_version_nonnegative_chk",
+      );
+    });
   });
 
   describe("links", () => {

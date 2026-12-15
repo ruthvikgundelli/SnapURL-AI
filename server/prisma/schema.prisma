@@ -17,9 +17,9 @@ datasource db {
 // Table and column names are snake_case in PostgreSQL (@map / @@map) and
 // camelCase in TypeScript. IDs are time-ordered UUIDv7 values created by Prisma.
 //
-// Three CHECK constraints are NOT expressible here and live only in the
-// migration SQL: lowercase users.email, lowercase links.short_code, and
-// clicks.country as two uppercase letters.
+// Four CHECK constraints are NOT expressible here and live only in the
+// migration SQL: lowercase users.email, non-negative users.token_version,
+// lowercase links.short_code, and clicks.country as two uppercase letters.
 
 model User {
   id           String   @id @default(uuid(7)) @db.Uuid
@@ -27,6 +27,7 @@ model User {
   // Only a password hash is ever stored (hashing arrives in Milestone 2).
   passwordHash String   @map("password_hash")
   name         String?  @db.VarChar(100)
+  tokenVersion Int      @default(0) @map("token_version")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   links        Link[]
