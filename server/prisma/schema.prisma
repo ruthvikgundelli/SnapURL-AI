@@ -1,0 +1,15 @@
+// Prisma schema for SnapURL-AI.
+// The database URL is NOT stored here: Prisma 7 reads it from prisma.config.ts.
+
+// Generates the typed TypeScript client into src/generated/prisma (git-ignored).
+// ESM + ".js" import extensions match the server's NodeNext TypeScript setup.
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
