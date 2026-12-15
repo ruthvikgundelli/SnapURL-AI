@@ -13,9 +13,9 @@
     "test": "vitest run",
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev",
+    "db:migrate": "PRISMA_ENV_FILE=.env prisma migrate dev",
     "db:migrate:test": "PRISMA_ENV_FILE=.env.test prisma migrate deploy",
-    "db:studio": "prisma studio"
+    "db:studio": "PRISMA_ENV_FILE=.env prisma studio"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",

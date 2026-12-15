@@ -1,19 +1,13 @@
 // Configuration for the Prisma CLI (generate, migrate, studio).
 //
-// Prisma 7 does not read .env files by itself, so this file loads one using
-// Node built-ins instead of adding a dotenv dependency.
-// - Default file: .env (development database).
-// - PRISMA_ENV_FILE=.env.test selects the test database explicitly.
-// Values from the chosen file override the shell, so an explicitly chosen
-// file always wins over a stale DATABASE_URL left in the terminal.
-import { existsSync, readFileSync } from "node:fs";
-import { parseEnv } from "node:util";
+// Prisma 7 does not read .env files by itself. The database URL comes only
+// from the env file selected by PRISMA_ENV_FILE (default: .env), never from a
+// DATABASE_URL exported in the shell. A requested file that is missing is an
+// error. See src/config/prisma-env.ts for the exact rules.
+// - npm run db:migrate       → PRISMA_ENV_FILE=.env      (development database)
+// - npm run db:migrate:test  → PRISMA_ENV_FILE=.env.test (test database)
 import { defineConfig } from "prisma/config";
-
-const envFile = process.env.PRISMA_ENV_FILE ?? ".env";
-if (existsSync(envFile)) {
-  Object.assign(process.env, parseEnv(readFileSync(envFile, "utf8")));
-}
+import { loadPrismaDatabaseUrl } from "./src/config/prisma-env.js";
 
 export default defineConfig({
   schema: "prisma/schema.prisma",
@@ -21,7 +15,7 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    // process.env (not env()) so `prisma generate` works without a database URL.
-    url: process.env.DATABASE_URL,
+    // May be undefined when no .env exists, so `prisma generate` still works.
+    url: loadPrismaDatabaseUrl(import.meta.dirname, process.env.PRISMA_ENV_FILE),
   },
 });
