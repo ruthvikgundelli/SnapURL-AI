@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { parseEnv as parseDotenv } from "node:util";
-import { parseEnv, type Env } from "./env.js";
+import { parseDatabaseEnv, type DatabaseEnv } from "./env.js";
 
 const DEV_ENV_FILE = ".env";
 const TEST_ENV_FILE = ".env.test";
@@ -21,8 +21,9 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 //   returned and any command that needs a database fails in Prisma.
 // - Files are resolved relative to `configDir` (the server/ folder), not the
 //   current working directory.
-// - Contents are validated with the app's Zod env schema, whose errors never
-//   include values.
+// - Only NODE_ENV and DATABASE_URL are validated (parseDatabaseEnv), with
+//   errors that never include values. App-only variables such as PORT are
+//   ignored, so a missing or invalid one never breaks a Prisma command.
 // - When ".env.test" is selected it must set NODE_ENV=test and must not point
 //   at the same database as ".env" (see assertSafeTestDatabase).
 //
@@ -50,13 +51,13 @@ export function loadPrismaDatabaseUrl(
   return env.DATABASE_URL;
 }
 
-function readEnvFile(filePath: string): Env {
-  return parseEnv(parseDotenv(readFileSync(filePath, "utf8")));
+function readEnvFile(filePath: string): DatabaseEnv {
+  return parseDatabaseEnv(parseDotenv(readFileSync(filePath, "utf8")));
 }
 
 // Guards against running test commands (which will later reset data) against
 // the development database.
-function assertSafeTestDatabase(configDir: string, testEnv: Env): void {
+function assertSafeTestDatabase(configDir: string, testEnv: DatabaseEnv): void {
   if (testEnv.NODE_ENV !== "test") {
     throw new Error(`${TEST_ENV_FILE} must set NODE_ENV=test (found "${testEnv.NODE_ENV}").`);
   }
@@ -65,7 +66,7 @@ function assertSafeTestDatabase(configDir: string, testEnv: Env): void {
   const devFilePath = resolve(configDir, DEV_ENV_FILE);
   if (!existsSync(devFilePath)) return;
 
-  let devEnv: Env;
+  let devEnv: DatabaseEnv;
   try {
     devEnv = readEnvFile(devFilePath);
   } catch (error) {

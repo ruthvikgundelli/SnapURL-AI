@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EnvValidationError, parseEnv } from "./env.js";
+import { EnvValidationError, parseDatabaseEnv, parseEnv } from "./env.js";
 
 const DEV_URL = "postgresql://u:p@localhost:5432/snapurl_dev";
 
@@ -91,5 +91,49 @@ describe("parseEnv", () => {
   it("starts the message with a clear summary line", () => {
     const error = expectInvalid({});
     expect(error.message.startsWith("Invalid environment configuration:")).toBe(true);
+  });
+});
+
+// The database-only subset used by the Prisma CLI and the test setup.
+describe("parseDatabaseEnv", () => {
+  function expectInvalidDatabaseEnv(source: NodeJS.ProcessEnv): EnvValidationError {
+    try {
+      parseDatabaseEnv(source);
+    } catch (error) {
+      expect(error).toBeInstanceOf(EnvValidationError);
+      return error as EnvValidationError;
+    }
+    throw new Error("Expected parseDatabaseEnv to throw an EnvValidationError");
+  }
+
+  it("returns only NODE_ENV and DATABASE_URL", () => {
+    expect(parseDatabaseEnv({ NODE_ENV: "test", DATABASE_URL: DEV_URL })).toEqual({
+      NODE_ENV: "test",
+      DATABASE_URL: DEV_URL,
+    });
+  });
+
+  it("applies the same NODE_ENV default as the app", () => {
+    expect(parseDatabaseEnv({ DATABASE_URL: DEV_URL }).NODE_ENV).toBe("development");
+  });
+
+  it("ignores app-only variables, even invalid ones", () => {
+    expect(
+      parseDatabaseEnv({ DATABASE_URL: DEV_URL, PORT: "abc", JWT_SECRET: "x" }),
+    ).toEqual({ NODE_ENV: "development", DATABASE_URL: DEV_URL });
+  });
+
+  it("still rejects a bad DATABASE_URL without echoing it", () => {
+    const error = expectInvalidDatabaseEnv({ DATABASE_URL: "mysql://u:S3cretPw@host/db" });
+    expect(error.issues).toEqual(["DATABASE_URL: must be a postgresql:// or postgres:// URL"]);
+    expect(error.message).not.toContain("S3cretPw");
+  });
+
+  it("still rejects a missing DATABASE_URL and an unknown NODE_ENV", () => {
+    const error = expectInvalidDatabaseEnv({ NODE_ENV: "staging" });
+    expect(error.issues.map((issue) => issue.split(":")[0]).sort()).toEqual([
+      "DATABASE_URL",
+      "NODE_ENV",
+    ]);
   });
 });

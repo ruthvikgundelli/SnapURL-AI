@@ -181,4 +181,35 @@ describe("loadPrismaDatabaseUrl", () => {
       expect((error as Error).message).not.toContain("ShellS3cret");
     }
   });
+
+  // The Prisma CLI and the test setup only need NODE_ENV and DATABASE_URL.
+  // Variables that only the running app uses (PORT today; JWT_SECRET and
+  // APP_ORIGIN from Milestone 2) must never stop a Prisma command.
+  describe("app-only variables", () => {
+    const appendLine = (name: string, line: string) =>
+      writeFileSync(join(configDir, name), `${line}\n`, { flag: "a" });
+
+    it("ignores app-only variables: loads a file whose PORT is invalid", () => {
+      writeEnv(".env", DEV_URL);
+      appendLine(".env", "PORT=abc");
+      expect(loadPrismaDatabaseUrl(configDir, ".env")).toBe(DEV_URL);
+    });
+
+    it("does not require JWT_SECRET or any other app-only variable", () => {
+      // Only NODE_ENV and DATABASE_URL: no PORT, JWT_SECRET or APP_ORIGIN.
+      writeEnv(".env", DEV_URL);
+      writeEnv(".env.test", TEST_URL);
+      expect(loadPrismaDatabaseUrl(configDir, ".env")).toBe(DEV_URL);
+      expect(loadPrismaDatabaseUrl(configDir, ".env.test")).toBe(TEST_URL);
+    });
+
+    it("still runs the .env.test same-database check when .env has an invalid app-only variable", () => {
+      writeEnv(".env", DEV_URL);
+      appendLine(".env", "PORT=abc");
+      writeEnv(".env.test", "postgresql://snapurl:TestS3cret@localhost:5432/snapurl_dev");
+      expect(() => loadPrismaDatabaseUrl(configDir, ".env.test")).toThrow(
+        /\.env\.test and \.env point at the same database/,
+      );
+    });
+  });
 });

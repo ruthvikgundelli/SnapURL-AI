@@ -17,7 +17,10 @@ function isPostgresUrl(value: string): boolean {
   return protocol === "postgresql:" || protocol === "postgres:";
 }
 
-const envSchema = z.object({
+// The variables the Prisma CLI and the database test setup need. Nothing else
+// may be required here: these files are read by `prisma generate` (on install),
+// the migrate commands and the integration test setup.
+const databaseEnvSchema = z.object({
   NODE_ENV: z.preprocess(
     emptyToUndefined,
     z
@@ -25,15 +28,6 @@ const envSchema = z.object({
         error: "must be one of: development, test, production",
       })
       .default("development"),
-  ),
-  PORT: z.preprocess(
-    emptyToUndefined,
-    z.coerce
-      .number({ error: PORT_RULE })
-      .int({ error: PORT_RULE })
-      .min(1, { error: PORT_RULE })
-      .max(65535, { error: PORT_RULE })
-      .default(5050),
   ),
   DATABASE_URL: z.preprocess(
     emptyToUndefined,
@@ -43,6 +37,20 @@ const envSchema = z.object({
   ),
 });
 
+// Everything the running server needs: the database variables plus app-only ones.
+const envSchema = databaseEnvSchema.extend({
+  PORT: z.preprocess(
+    emptyToUndefined,
+    z.coerce
+      .number({ error: PORT_RULE })
+      .int({ error: PORT_RULE })
+      .min(1, { error: PORT_RULE })
+      .max(65535, { error: PORT_RULE })
+      .default(5050),
+  ),
+});
+
+export type DatabaseEnv = z.infer<typeof databaseEnvSchema>;
 export type Env = z.infer<typeof envSchema>;
 
 export class EnvValidationError extends Error {
@@ -56,10 +64,21 @@ export class EnvValidationError extends Error {
   }
 }
 
-// Validates and converts environment variables (e.g. process.env).
-// Throws EnvValidationError listing every invalid variable at once.
+// Validates and converts environment variables for the running server
+// (e.g. process.env). Throws EnvValidationError listing every invalid variable at once.
 export function parseEnv(source: NodeJS.ProcessEnv): Env {
-  const result = envSchema.safeParse(source);
+  return parseWith(envSchema, source);
+}
+
+// Validates only NODE_ENV and DATABASE_URL, ignoring every other variable.
+// Used by the Prisma CLI and the test setup, which must keep working when
+// app-only variables are missing or invalid.
+export function parseDatabaseEnv(source: NodeJS.ProcessEnv): DatabaseEnv {
+  return parseWith(databaseEnvSchema, source);
+}
+
+function parseWith<T>(schema: z.ZodType<T>, source: NodeJS.ProcessEnv): T {
+  const result = schema.safeParse(source);
   if (result.success) return result.data;
 
   // Keep only the first problem per variable so each appears once.
