@@ -4,10 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { createApp, errorHandler } from "./app.js";
 import type { PrismaClient } from "./generated/prisma/client.js";
 
+// The app needs auth settings; these routes never use them. A fixed, obviously fake key.
+const TEST_AUTH = {
+  key: new TextEncoder().encode("test-only-key-not-used-by-these-routes-0123456789"),
+  appOrigin: "http://localhost:5173",
+  secureCookie: false,
+};
+
 describe("SnapURL-AI API", () => {
   // These routes never use the database; the fake only satisfies createApp's deps.
   const queryRaw = vi.fn();
-  const app = createApp({ prisma: { $queryRaw: queryRaw } as unknown as PrismaClient });
+  const app = createApp({ prisma: { $queryRaw: queryRaw } as unknown as PrismaClient, auth: TEST_AUTH });
 
   it("does not query the database while building the app", () => {
     expect(queryRaw).not.toHaveBeenCalled();

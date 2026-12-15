@@ -3,6 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../app.js";
 import { createPrismaClient } from "./create-prisma.js";
 
+// The app needs auth settings; these routes never use them. A fixed, obviously fake key.
+const TEST_AUTH = {
+  key: new TextEncoder().encode("test-only-key-not-used-by-these-routes-0123456789"),
+  appOrigin: "http://localhost:5173",
+  secureCookie: false,
+};
+
 // Nothing listens on loopback port 1, so connecting fails at once (ECONNREFUSED).
 // These tests use the real Prisma client and pg driver but no database.
 const SECRET = "ClosedPortS3cret";
@@ -29,7 +36,7 @@ describe("createPrismaClient", () => {
       const prisma = createPrismaClient(CLOSED_PORT_URL);
       try {
         const started = Date.now();
-        const res = await request(createApp({ prisma })).get("/api/health/db");
+        const res = await request(createApp({ prisma, auth: TEST_AUTH })).get("/api/health/db");
 
         expect(res.status).toBe(503);
         expect(res.body).toEqual({ status: "error", database: "unreachable" });

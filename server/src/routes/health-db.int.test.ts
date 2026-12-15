@@ -4,6 +4,13 @@ import { getTestPrisma } from "../../test/test-db.js";
 import { createApp } from "../app.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 
+// The app needs auth settings; these routes never use them. A fixed, obviously fake key.
+const TEST_AUTH = {
+  key: new TextEncoder().encode("test-only-key-not-used-by-these-routes-0123456789"),
+  appOrigin: "http://localhost:5173",
+  secureCookie: false,
+};
+
 describe("GET /api/health/db against the real test database", () => {
   let prisma: PrismaClient;
 
@@ -16,7 +23,7 @@ describe("GET /api/health/db against the real test database", () => {
   });
 
   it("returns 200 when PostgreSQL answers", async () => {
-    const res = await request(createApp({ prisma })).get("/api/health/db");
+    const res = await request(createApp({ prisma, auth: TEST_AUTH })).get("/api/health/db");
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: "ok", database: "ok" });

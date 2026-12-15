@@ -41,7 +41,12 @@ function main(): void {
 
   // No callback: success and failure are handled through the server's own
   // events, using plain Node.js behaviour rather than Express's listen wrapper.
-  const server = createApp({ prisma }).listen(env.PORT);
+  const auth = {
+    key: new TextEncoder().encode(env.JWT_SECRET),
+    appOrigin: env.APP_ORIGIN,
+    secureCookie: env.NODE_ENV === "production",
+  };
+  const server = createApp({ prisma, auth }).listen(env.PORT);
 
   server.once("listening", () => {
     console.log(`SnapURL-AI server listening on http://localhost:${env.PORT}`);

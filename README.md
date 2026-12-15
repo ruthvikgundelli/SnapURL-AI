@@ -34,11 +34,13 @@ SnapURL-AI/
 │   │   ├── schema.prisma   Data model: users, links, clicks
 │   │   └── migrations/     SQL migrations, committed to Git
 │   ├── src/
-│   │   ├── app.ts          Builds the Express app (routes, 404 and error handling)
+│   │   ├── app.ts          Builds the Express app (CSRF guard, routes, 404 and error handling)
 │   │   ├── index.ts        Validates the environment, starts the server, shuts down cleanly
+│   │   ├── auth/           Passwords, session tokens and cookies, request schemas, auth service, requireAuth
 │   │   ├── config/         Zod environment validation and env-file selection for Prisma
 │   │   ├── db/             Prisma client factory
-│   │   ├── routes/         Health check handlers
+│   │   ├── routes/         Health check and /api/auth handlers
+│   │   ├── security/       CSRF (Origin) guard
 │   │   └── generated/      Generated Prisma client (not committed; rebuilt on npm install)
 │   ├── test/               Test-database safety helpers and integration test setup
 │   ├── prisma.config.ts    Prisma CLI configuration
@@ -116,7 +118,7 @@ cp .env.example .env
 cp .env.example .env.test
 ```
 
-- In **`.env`**, replace `CHANGE_ME` in `DATABASE_URL` with the `snapurl` password.
+- In **`.env`**, replace `CHANGE_ME` in `DATABASE_URL` with the `snapurl` password, and replace `JWT_SECRET=CHANGE_ME` with your own secret of at least 43 characters. `.env.example` shows a command that generates one; never share or commit it.
 - In **`.env.test`**, do the same, change the database at the end of the URL to `snapurl_test`, **and change `NODE_ENV=development` to `NODE_ENV=test`**. Test commands refuse to run if `.env.test` does not set `NODE_ENV=test`, names any database other than `snapurl_test`, or points at the same database as `.env`.
 - **URL-encoding:** `DATABASE_URL` is a URL, so special characters in the password must be percent-encoded. For example, `@` becomes `%40`, `:` becomes `%3A`, `/` becomes `%2F` and `%` becomes `%25`. A password of only letters and digits avoids this.
 
@@ -137,7 +139,7 @@ Prisma reads the connection URL **only** from the file these scripts name (`.env
 ### Schema notes
 
 - The schema has three tables: `users`, `links` and `clicks` (see [Implementation status](#implementation-status)).
-- Three CHECK constraints (lowercase emails, lowercase short codes, two-letter uppercase country codes) live only in the migration SQL, because Prisma's schema language cannot express them. Prisma ignores them when comparing schemas, so it never proposes dropping them, but it also cannot tell you if they are missing.
+- Four CHECK constraints (lowercase emails, non-negative `users.token_version`, lowercase short codes, two-letter uppercase country codes) live only in the migration SQL, because Prisma's schema language cannot express them. Prisma ignores them when comparing schemas, so it never proposes dropping them, but it also cannot tell you if they are missing.
 - Before committing a new migration, confirm the schema and the development database agree. This command changes nothing; an empty migration (exit code 0) means no drift:
 
   ```bash
@@ -180,6 +182,44 @@ The database health check runs `SELECT 1` against PostgreSQL. It returns `200` w
 In development, Vite forwards every request starting with `/api` to the backend on port 5050, so the browser only talks to one origin and no CORS configuration is needed.
 
 > **macOS note:** the backend uses port 5050 rather than 5000 because macOS AirPlay Receiver occupies port 5000. If 5050 is taken, the server exits with a clear error; set a different `PORT` in `server/.env` and update the proxy target in `client/vite.config.ts` to match.
+
+## Authentication
+
+The API uses email and password accounts with a session cookie. All routes live under `/api/auth`, take and return JSON, and never return the password hash.
+
+| Endpoint | Request body | Success | Expected failures |
+|---|---|---|---|
+| `POST /api/auth/register` | `{ "email", "password", "name"? }` | `201` `{ "user" }`, and sets the session cookie (you are logged in) | `400` invalid body, `409` email already registered |
+| `POST /api/auth/login` | `{ "email", "password" }` | `200` `{ "user" }`, and sets the session cookie | `400` invalid body, `401` `"Invalid email or password"` (the same for a wrong password and an unknown email) |
+| `POST /api/auth/logout` | none | `204`, and clears the cookie | none: it returns `204` even without a valid session |
+| `GET /api/auth/me` | none | `200` `{ "user" }` for the current session | `401` `"Authentication required"`, and clears the cookie |
+
+- **`user`** is `{ "id", "email", "name", "createdAt" }`.
+- **Validation:** the email is trimmed, lowercased and at most 254 characters, so `Alice@Example.com` and `alice@example.com` are the same account. Registration passwords are 8 to 128 characters; `name` is optional, 1 to 100 characters. Unknown fields are rejected. A `400` lists each failing field with a message, never the submitted value.
+- **Busy server:** if too many passwords are being hashed at once, register and login return `503` with `Retry-After: 1`.
+- **Session cookie:** `snapurl_session`, holding a signed token valid for 7 days. It is `HttpOnly` (page JavaScript cannot read it), `SameSite=Lax`, `Path=/`, and `Secure` (HTTPS only) when `NODE_ENV=production`.
+- **Logout signs out every session** of that user, on all devices, by incrementing `users.token_version`. Every request checks it, so revoked sessions stop working at once.
+- **CSRF protection:** every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` must send an `Origin` header exactly equal to `APP_ORIGIN` (default `http://localhost:5173`); otherwise the response is `403` `"Request origin not allowed"`. Browsers add this header themselves. **Non-browser clients such as curl must send it explicitly.** `GET` requests are not checked.
+
+**Environment:** the server needs `DATABASE_URL` and `JWT_SECRET` in `server/.env` (see [step 2](#2-create-serverenv-and-serverenvtest)). `APP_ORIGIN` is optional in development and required when `NODE_ENV=production`. Start the server with `cd server && npm run dev`.
+
+**Trying it with curl** (port 5050; use a throwaway email and password). `-c` saves the cookie to a file and `-b` sends it back:
+
+```bash
+curl -i -c /tmp/snapurl-session.jar -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' \
+  -d '{"email":"demo@example.com","password":"a-throwaway-password"}' \
+  http://localhost:5050/api/auth/register
+```
+
+```bash
+curl -i -b /tmp/snapurl-session.jar http://localhost:5050/api/auth/me
+```
+
+```bash
+curl -i -b /tmp/snapurl-session.jar -c /tmp/snapurl-session.jar -H 'Origin: http://localhost:5173' -X POST http://localhost:5050/api/auth/logout
+```
+
+Log in later with the same body at `/api/auth/login`. The jar lives in `/tmp`, outside the repository, so it can never be committed; to try a second session (for example, to see logout revoke it too), log in with `-c /tmp/snapurl-session-2.jar`. Delete the jar files afterwards, because they contain session tokens.
 
 ## Available scripts
 
@@ -247,13 +287,20 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - Graceful shutdown: on Ctrl+C or `SIGTERM` the server stops accepting connections, lets in-flight requests finish, then disconnects from the database.
 - Unit tests that need no database, and guarded integration tests against `snapurl_test` covering the schema's constraints, cascades and the database health check.
 
-No user-facing features use the database yet; they arrive with the milestones below.
+### In progress (Milestone 2: authentication)
+
+- Registration, login, logout and current-user endpoints, described in [Authentication](#authentication).
+- Passwords hashed with scrypt; logins with an unknown email still run one password check, which removes the obvious timing difference.
+- Session tokens (JWT, HS256) in an `HttpOnly` cookie, revocable through `users.token_version`.
+- `JWT_SECRET` and `APP_ORIGIN` validated at startup.
+- Exact-`Origin` CSRF guard on unsafe `/api` requests.
+- Unit tests, and integration tests against `snapurl_test` for the auth service and endpoints.
 
 ### Planned milestones
 
-None of the following features exist yet.
+None of the following features exist yet, apart from the parts of Milestone 2 listed above.
 
-2. **Authentication:** registration and login with hashed passwords, JWT in httpOnly cookies and Zod validation.
+2. **Authentication:** completing Milestone 2.
 3. **Links:** create and manage short URLs, fast redirects and click tracking.
 4. **Analytics:** click statistics and charts with Recharts.
 5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
