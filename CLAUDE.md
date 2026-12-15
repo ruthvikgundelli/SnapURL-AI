@@ -66,6 +66,9 @@ The goal is to build a production-quality, portfolio-worthy application that can
 
 - Prefer readable, maintainable TypeScript.
 - Avoid unnecessary complexity.
+- Reuse existing helpers, components, and patterns in the codebase before writing new code.
+- Never add a dependency for something a few lines of code or the standard library can do.
+- Mark any known shortcut with a comment in the form `// shortcut: <the limit>, <when to upgrade>`.
 - Handle errors explicitly.
 - Validate user input.
 - Keep secrets in environment variables.
