@@ -189,13 +189,14 @@ The API uses email and password accounts with a session cookie. All routes live 
 
 | Endpoint | Request body | Success | Expected failures |
 |---|---|---|---|
-| `POST /api/auth/register` | `{ "email", "password", "name"? }` | `201` `{ "user" }`, and sets the session cookie (you are logged in) | `400` invalid body, `409` email already registered |
-| `POST /api/auth/login` | `{ "email", "password" }` | `200` `{ "user" }`, and sets the session cookie | `400` invalid body, `401` `"Invalid email or password"` (the same for a wrong password and an unknown email) |
+| `POST /api/auth/register` | `{ "email", "password", "name"? }` | `201` `{ "user" }`, and sets the session cookie (you are logged in) | `400` invalid body, `409` email already registered, `429` too many attempts |
+| `POST /api/auth/login` | `{ "email", "password" }` | `200` `{ "user" }`, and sets the session cookie | `400` invalid body, `401` `"Invalid email or password"` (the same for a wrong password and an unknown email), `429` too many attempts |
 | `POST /api/auth/logout` | none | `204`, and clears the cookie | none: it returns `204` even without a valid session |
 | `GET /api/auth/me` | none | `200` `{ "user" }` for the current session | `401` `"Authentication required"`, and clears the cookie |
 
 - **`user`** is `{ "id", "email", "name", "createdAt" }`.
 - **Validation:** the email is trimmed, lowercased and at most 254 characters, so `Alice@Example.com` and `alice@example.com` are the same account. Registration passwords are 8 to 128 characters; `name` is optional, 1 to 100 characters. Unknown fields are rejected. A `400` lists each failing field with a message, never the submitted value.
+- **Rate limits:** register allows 5 requests per hour per client address. Login allows 50 requests per 15 minutes per client address and 10 per 15 minutes per email (successful or not, in any letter case). Over a limit, the response is `429` `"Too many requests, please try again later"` with a `Retry-After` header (seconds). Counts are kept in the server's memory: a restart resets them, and they are not shared between server instances.
 - **Busy server:** if too many passwords are being hashed at once, register and login return `503` with `Retry-After: 1`.
 - **Session cookie:** `snapurl_session`, holding a signed token valid for 7 days. It is `HttpOnly` (page JavaScript cannot read it), `SameSite=Lax`, `Path=/`, and `Secure` (HTTPS only) when `NODE_ENV=production`.
 - **Logout signs out every session** of that user, on all devices, by incrementing `users.token_version`. Every request checks it, so revoked sessions stop working at once.
@@ -294,6 +295,7 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - Session tokens (JWT, HS256) in an `HttpOnly` cookie, revocable through `users.token_version`.
 - `JWT_SECRET` and `APP_ORIGIN` validated at startup.
 - Exact-`Origin` CSRF guard on unsafe `/api` requests.
+- In-memory rate limits on registration and login (per client address, and per email for login).
 - Unit tests, and integration tests against `snapurl_test` for the auth service and endpoints.
 
 ### Planned milestones

@@ -6,6 +6,9 @@ import { EmailTakenError, login, logout, register } from "../auth/auth-service.j
 import { clearSessionCookie, readCookie, SESSION_COOKIE_NAME, setSessionCookie } from "../auth/cookies.js";
 import { PasswordHasherBusyError } from "../auth/password.js";
 import { createRequireAuth } from "../auth/require-auth.js";
+import { createRateLimiter, sendTooManyRequests } from "../security/rate-limiter.js";
+
+const MINUTE_MS = 60 * 1000;
 
 // /api/auth routes: HTTP only (validation, cookies, status codes). The work
 // happens in auth-service.ts. The CSRF guard in app.ts already checked Origin
@@ -14,7 +17,15 @@ export function createAuthRouter(deps: AppDeps): Router {
   const router = Router();
   const service = { prisma: deps.prisma, tokens: deps.auth };
 
+  // Per address: req.ip is the TCP peer, because "trust proxy" is off.
+  // Login is also limited per email, after normalisation.
+  const registerByAddress = createRateLimiter({ limit: 5, windowMs: 60 * MINUTE_MS });
+  const loginByAddress = createRateLimiter({ limit: 50, windowMs: 15 * MINUTE_MS });
+  const loginByEmail = createRateLimiter({ limit: 10, windowMs: 15 * MINUTE_MS });
+
   router.post("/register", async (req, res) => {
+    const byAddress = registerByAddress.consume(req.ip ?? "unknown");
+    if (!byAddress.allowed) return sendTooManyRequests(res, byAddress.retryAfterSeconds);
     const parsed = registerBody.safeParse(req.body);
     if (!parsed.success) return sendInvalidBody(res, parsed.error);
     try {
@@ -31,8 +42,12 @@ export function createAuthRouter(deps: AppDeps): Router {
   });
 
   router.post("/login", async (req, res) => {
+    const byAddress = loginByAddress.consume(req.ip ?? "unknown");
+    if (!byAddress.allowed) return sendTooManyRequests(res, byAddress.retryAfterSeconds);
     const parsed = loginBody.safeParse(req.body);
     if (!parsed.success) return sendInvalidBody(res, parsed.error);
+    const byEmail = loginByEmail.consume(parsed.data.email);
+    if (!byEmail.allowed) return sendTooManyRequests(res, byEmail.retryAfterSeconds);
     try {
       const result = await login(service, parsed.data);
       if (result === null) {

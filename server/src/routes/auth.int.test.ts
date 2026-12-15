@@ -20,11 +20,12 @@ describe("auth routes (real snapurl_test database)", () => {
 
   beforeAll(async () => {
     prisma = await getTestPrisma();
-    app = createApp({ prisma, auth: AUTH });
   });
 
+  // A new app per test, so every test starts with empty rate-limit counts.
   beforeEach(async () => {
     await resetDatabase(prisma);
+    app = createApp({ prisma, auth: AUTH });
   });
 
   afterAll(async () => {
@@ -163,6 +164,38 @@ describe("auth routes (real snapurl_test database)", () => {
       expect(res.status).toBe(403);
       expect(await storedVersion()).toBe(0);
       expect((await me(cookie)).status).toBe(200);
+    });
+  });
+
+  describe("rate limits", () => {
+    const expectTooMany = (res: request.Response) => {
+      expect(res.status).toBe(429);
+      expect(res.body).toEqual({ error: "Too many requests, please try again later" });
+      expect(Number(res.headers["retry-after"])).toBeGreaterThan(0);
+    };
+
+    it("allows 5 registrations per address per hour, then returns 429", async () => {
+      expect((await register()).status).toBe(201);
+      for (let i = 0; i < 4; i++) expect((await register()).status).toBe(409);
+
+      expectTooMany(await register());
+      expect(await prisma.user.count()).toBe(1);
+    });
+
+    it("allows 10 logins per email per 15 minutes, in any letter case, then returns 429", async () => {
+      await register();
+      for (let i = 0; i < 10; i++) expect((await login("wrong password")).status).toBe(401);
+
+      expectTooMany(await login(PASSWORD, "ALICE@example.com"));
+      // Another email from the same address is still allowed.
+      expect((await login(PASSWORD, "bob@example.com")).status).toBe(401);
+    });
+
+    it("counts invalid login bodies against the address limit (50 per 15 minutes)", async () => {
+      await register();
+      for (let i = 0; i < 50; i++) expect((await post("/api/auth/login", { email: "bad" })).status).toBe(400);
+
+      expectTooMany(await login());
     });
   });
 });
