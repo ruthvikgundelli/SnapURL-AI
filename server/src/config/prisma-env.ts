@@ -25,6 +25,8 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 //   include values.
 // - When ".env.test" is selected it must set NODE_ENV=test and must not point
 //   at the same database as ".env" (see assertSafeTestDatabase).
+//
+// shortcut: Prisma CLI commands load DATABASE_URL only from the selected env file, never from the shell/process environment, so a host that injects DATABASE_URL as a real environment variable with no env file (e.g. Railway) gets no URL for `prisma migrate deploy`; add an explicit, opt-in way to use the process environment before the first deployment (Milestone 7).
 export function loadPrismaDatabaseUrl(
   configDir: string,
   requestedFile: string | undefined,

@@ -132,6 +132,8 @@ npm run db:migrate:test   # test database (snapurl_test)
 
 Prisma reads the connection URL **only** from the file these scripts name (`.env` or `.env.test`), never from a `DATABASE_URL` exported in your shell, and stops with an error if that file is missing. The scripts use the `VAR=value command` syntax, which works in macOS and Linux shells but not in Windows `cmd`/PowerShell.
 
+> **Known limitation (deployment):** because the Prisma commands read `DATABASE_URL` only from an env file, they cannot use a `DATABASE_URL` that is provided only through the process environment. Hosting platforms such as Railway provide it exactly that way, with no `.env` file, so `prisma migrate deploy` would find no database URL there. This needs an explicit solution before the first deployment (Milestone 7). Running the server itself is not affected: `npm run dev` and `npm start` do read `DATABASE_URL` from the environment.
+
 ### Schema notes
 
 - The schema has three tables: `users`, `links` and `clicks` (see [Implementation status](#implementation-status)).
