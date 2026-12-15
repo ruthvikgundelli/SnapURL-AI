@@ -13,3 +13,53 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+// Table and column names are snake_case in PostgreSQL (@map / @@map) and
+// camelCase in TypeScript. IDs are time-ordered UUIDv7 values created by Prisma.
+//
+// Three CHECK constraints are NOT expressible here and live only in the
+// migration SQL: lowercase users.email, lowercase links.short_code, and
+// clicks.country as two uppercase letters.
+
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique @db.VarChar(254)
+  // Only a password hash is ever stored (hashing arrives in Milestone 2).
+  passwordHash String   @map("password_hash")
+  name         String?  @db.VarChar(100)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  links        Link[]
+
+  @@map("users")
+}
+
+model Link {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  // Random codes and custom aliases share this column; stored lowercase.
+  shortCode   String   @unique @map("short_code") @db.VarChar(64)
+  originalUrl String   @map("original_url")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clicks      Click[]
+
+  @@index([userId])
+  @@map("links")
+}
+
+// Privacy-light click record: no IP address column, by design.
+model Click {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  linkId    String   @map("link_id") @db.Uuid
+  clickedAt DateTime @default(now()) @map("clicked_at") @db.Timestamptz(6)
+  referrer  String?  @db.VarChar(2048)
+  userAgent String?  @map("user_agent") @db.VarChar(512)
+  // ISO 3166-1 alpha-2 country code, e.g. "IN".
+  country   String?  @db.Char(2)
+  link      Link     @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@index([linkId, clickedAt])
+  @@map("clicks")
+}
