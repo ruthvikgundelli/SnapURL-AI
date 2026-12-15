@@ -1,13 +1,13 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-16 · Branch: `develop` @ `0c12b0d` · 25 commits ahead of `origin/develop` (not pushed)
+Last updated: 2026-12-16 · Branch: `develop` @ `3f0be22` · 26 commits ahead of `origin/develop` (not pushed)
 
 ## Milestones
 | # | Milestone | Status |
 |---|---|---|
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
-| 2 | Authentication | In progress: Tasks 0–6 committed; Task 7 (documentation and handoff) next, not started |
+| 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
 | 3–7 | Links, analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -60,11 +60,19 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - Memory cap: 10,000 keys per limiter. When full, expired entries are deleted; if it is still full, a new key gets 429 with `Retry-After` from the earliest reset. Active entries are never evicted.
   - README: 429 in the Authentication table and a "Rate limits" note.
 - Task 6 verification (reported by Claude, run locally at the final working tree before `0c12b0d`): limiter unit 6/6 ✅, auth integration 14/14 ✅, full integration 41/41 ✅, unit 244/244 ✅, typecheck ✅, build ✅, `git diff --check` clean ✅. Manual check with `npm run dev`: registration attempts 1–5 returned 409, the 6th returned 429 with `Retry-After: 3599`, and after a restart the next attempt returned 409 again (counts reset).
-- Next: Task 7, documentation and handoff (Revision 3 plan), then Task 8, final verification and review. Not started.
+- Task 7 (documentation, practical closure of the Revision 3 checklist): README gained the password rules (NFC, code points), scrypt memory figures, the shell `DATABASE_URL` precedence note and the `.env.test` `JWT_SECRET` clarification, and marks Milestone 2 Implemented. The root `.env.example` is now labelled as a reference overview and aligned with `server/.env.example`. One Milestone 7 deferred item added (deployment topology and the session cookie). These documentation changes are included in the Milestone 2 closure commit.
+- Task 8 verification (reported by Claude, run locally at `3f0be22` plus the Task 7 documentation changes; no implementation code changed):
+  - Fresh server run: typecheck ✅, build ✅ (`dist/` confirmed Git-ignored build output, then removed), unit 244/244 ✅, integration 41/41 ✅.
+  - Through the Vite proxy (`localhost:5173`): `/api/health` 200; login 200 with the session cookie; `/me` 200; logout 204 with a clearing cookie; `/me` with the pre-logout cookie 401; logout with a foreign Origin 403; landing-page badge "API online" ✅.
+  - Client checks skipped: `client/` unchanged since its Milestone 1 verification (`c0012c1`).
+  - Secret scan of added lines in `git log -p origin/develop..HEAD` (26 commits): no real secrets; every match classified (lockfile hashes, SVG data, code references, named test placeholders); no values printed.
+  - Independent read-only review agent (security and correctness of the Milestone 2 server changes): no actionable findings.
+  - Not re-run, already verified in Tasks 5 and 6: the direct curl checks (wrong password vs unknown email, garbage-cookie logout, 403s, 429 with `Retry-After`, 400/413).
+- Next: Milestone 3 (links). Its plan is frozen (see Deferred); not started.
 
 ## Deferred (with when)
 - Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 step 10 bounded drain
-- README: server lets shell DATABASE_URL win, Prisma CLI doesn't: next README update
+- ~~README: server lets shell DATABASE_URL win, Prisma CLI doesn't~~: done (README "Shell variables and the server" note, Milestone 2 closure)
 - IP-column test regex too broad (`schema.int.test.ts:141`): next change to `clicks`
 - Unfailable NODE_ENV check in `test/global-setup.ts`; `.env.test`-only name match in `prisma-env.ts`: later test cleanup
 - Prisma CLI can't use a process-env DATABASE_URL (Railway): before deployment, Milestone 7
@@ -75,6 +83,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - Prod `postinstall` needs `prisma` devDependency; Vite proxy port hard-coded; POSIX-only scripts: Milestone 7
 - Rate limiting behind Railway's proxy: configure Express `trust proxy` correctly, otherwise every request appears to come from the proxy and all users share one address limit: Milestone 7
 - Rate-limit counts are per process (reset on restart, not shared): evaluate a shared store if more than one server instance is deployed: Milestone 7
+- Deployment topology and the session cookie (Revision 3's D16): different origins are not necessarily different sites, but the default Vercel (`*.vercel.app`) and Railway (`*.up.railway.app`) domains are separate sites, so calls from the client to the API would be cross-site and the `SameSite=Lax` session cookie would not be sent. `APP_ORIGIN` must also be the client's origin. Plan same-site serving (for example the client and API on subdomains of one custom domain, or the API behind the client's domain), or else revisit the cookie and CSRF settings: Milestone 7
 
 ## Optional cleanup (not blockers)
 - `snapurl_dev` has one throwaway account from the Task 5 curl checks, `demo-1797375687@example.com`; delete it if you want a clean dev database

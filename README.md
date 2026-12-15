@@ -119,7 +119,7 @@ cp .env.example .env.test
 ```
 
 - In **`.env`**, replace `CHANGE_ME` in `DATABASE_URL` with the `snapurl` password, and replace `JWT_SECRET=CHANGE_ME` with your own secret of at least 43 characters. `.env.example` shows a command that generates one; never share or commit it.
-- In **`.env.test`**, do the same, change the database at the end of the URL to `snapurl_test`, **and change `NODE_ENV=development` to `NODE_ENV=test`**. Test commands refuse to run if `.env.test` does not set `NODE_ENV=test`, names any database other than `snapurl_test`, or points at the same database as `.env`.
+- In **`.env.test`**, replace `CHANGE_ME` in `DATABASE_URL` the same way (`.env.test` does not need `JWT_SECRET`: test setup and the Prisma CLI ignore it), change the database at the end of the URL to `snapurl_test`, **and change `NODE_ENV=development` to `NODE_ENV=test`**. Test commands refuse to run if `.env.test` does not set `NODE_ENV=test`, names any database other than `snapurl_test`, or points at the same database as `.env`.
 - **URL-encoding:** `DATABASE_URL` is a URL, so special characters in the password must be percent-encoded. For example, `@` becomes `%40`, `:` becomes `%3A`, `/` becomes `%2F` and `%` becomes `%25`. A password of only letters and digits avoids this.
 
 Both files are ignored by Git. Never commit real secrets. The server refuses to start without a valid `DATABASE_URL`, and its error messages name the variable but never print its value.
@@ -135,6 +135,8 @@ npm run db:migrate:test   # test database (snapurl_test)
 Prisma reads the connection URL **only** from the file these scripts name (`.env` or `.env.test`), never from a `DATABASE_URL` exported in your shell, and stops with an error if that file is missing. The scripts use the `VAR=value command` syntax, which works in macOS and Linux shells but not in Windows `cmd`/PowerShell.
 
 > **Known limitation (deployment):** because the Prisma commands read `DATABASE_URL` only from an env file, they cannot use a `DATABASE_URL` that is provided only through the process environment. Hosting platforms such as Railway provide it exactly that way, with no `.env` file, so `prisma migrate deploy` would find no database URL there. This needs an explicit solution before the first deployment (Milestone 7). Running the server itself is not affected: `npm run dev` and `npm start` do read `DATABASE_URL` from the environment.
+
+> **Shell variables and the server:** `npm run dev` and `npm start` load `server/.env` with Node's `--env-file-if-exists`, which never overrides a variable that is already set. So if your shell has a `DATABASE_URL` exported, the server uses that one instead of the value in `server/.env`. The Prisma scripts above do the opposite and read only the env file. If the server connects to an unexpected database, run `unset DATABASE_URL` first.
 
 ### Schema notes
 
@@ -195,9 +197,9 @@ The API uses email and password accounts with a session cookie. All routes live 
 | `GET /api/auth/me` | none | `200` `{ "user" }` for the current session | `401` `"Authentication required"`, and clears the cookie |
 
 - **`user`** is `{ "id", "email", "name", "createdAt" }`.
-- **Validation:** the email is trimmed, lowercased and at most 254 characters, so `Alice@Example.com` and `alice@example.com` are the same account. Registration passwords are 8 to 128 characters; `name` is optional, 1 to 100 characters. Unknown fields are rejected. A `400` lists each failing field with a message, never the submitted value.
+- **Validation:** the email is trimmed, lowercased and at most 254 characters, so `Alice@Example.com` and `alice@example.com` are the same account. Passwords are normalised to Unicode NFC first, so canonically equivalent text has a consistent representation. They are then counted in Unicode code points: registration passwords are 8 to 128 code points (an emoji counts as one, a multi-part emoji as several), and text that is not valid Unicode is rejected; `name` is optional, 1 to 100 characters. Unknown fields are rejected. A `400` lists each failing field with a message, never the submitted value.
 - **Rate limits:** register allows 5 requests per hour per client address. Login allows 50 requests per 15 minutes per client address and 10 per 15 minutes per email (successful or not, in any letter case). Over a limit, the response is `429` `"Too many requests, please try again later"` with a `Retry-After` header (seconds). Counts are kept in the server's memory: a restart resets them, and they are not shared between server instances.
-- **Busy server:** if too many passwords are being hashed at once, register and login return `503` with `Retry-After: 1`.
+- **Password hashing cost:** passwords are hashed with scrypt, which uses about 128 MiB of memory per hash. At most 2 hashes run at once (about 256 MiB peak), up to 32 more wait in a queue, and beyond that register and login return `503` with `Retry-After: 1`. Size the server's memory with this in mind.
 - **Session cookie:** `snapurl_session`, holding a signed token valid for 7 days. It is `HttpOnly` (page JavaScript cannot read it), `SameSite=Lax`, `Path=/`, and `Secure` (HTTPS only) when `NODE_ENV=production`.
 - **Logout signs out every session** of that user, on all devices, by incrementing `users.token_version`. Every request checks it, so revoked sessions stop working at once.
 - **CSRF protection:** every `POST`, `PUT`, `PATCH` and `DELETE` under `/api` must send an `Origin` header exactly equal to `APP_ORIGIN` (default `http://localhost:5173`); otherwise the response is `403` `"Request origin not allowed"`. Browsers add this header themselves. **Non-browser clients such as curl must send it explicitly.** `GET` requests are not checked.
@@ -288,7 +290,7 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - Graceful shutdown: on Ctrl+C or `SIGTERM` the server stops accepting connections, lets in-flight requests finish, then disconnects from the database.
 - Unit tests that need no database, and guarded integration tests against `snapurl_test` covering the schema's constraints, cascades and the database health check.
 
-### In progress (Milestone 2: authentication)
+### Implemented (Milestone 2: authentication)
 
 - Registration, login, logout and current-user endpoints, described in [Authentication](#authentication).
 - Passwords hashed with scrypt; logins with an unknown email still run one password check, which removes the obvious timing difference.
@@ -300,9 +302,8 @@ Before each run, the integration setup applies any pending migrations to `snapur
 
 ### Planned milestones
 
-None of the following features exist yet, apart from the parts of Milestone 2 listed above.
+None of the following features exist yet.
 
-2. **Authentication:** completing Milestone 2.
 3. **Links:** create and manage short URLs, fast redirects and click tracking.
 4. **Analytics:** click statistics and charts with Recharts.
 5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
