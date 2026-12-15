@@ -2,7 +2,7 @@
 
 SnapURL-AI is a full-stack URL shortening and link intelligence platform. The goal is a production-quality application where users can create short links, see how those links are used, and get AI-generated insight into the pages they point to.
 
-> **Status:** early development. Only the project foundation (Milestone 0) exists today. See [Implementation status](#implementation-status) for what works now and what is planned.
+> **Status:** early development. The project foundation (Milestone 0) and the database foundation (Milestone 1) exist today; no user-facing features yet. See [Implementation status](#implementation-status) for what works now and what is planned.
 
 ## Technology stack
 
@@ -12,8 +12,8 @@ SnapURL-AI is a full-stack URL shortening and link intelligence platform. The go
 | Backend | Node.js, Express 5, TypeScript | In use |
 | Testing | Vitest, Supertest | In use (backend) |
 | Linting | Oxlint | In use (frontend) |
-| Database | PostgreSQL with Prisma 7 | Planned |
-| Validation | Zod | Planned |
+| Database | PostgreSQL 18 with Prisma 7 (`@prisma/adapter-pg`) | In use |
+| Validation | Zod | In use (environment variables) |
 | Authentication | JWT in httpOnly cookies | Planned |
 | AI | Google Gemini API (server-side only) | Planned |
 | Charts | Recharts | Planned |
@@ -30,10 +30,20 @@ SnapURL-AI/
 │   │   └── index.css       Tailwind CSS entry
 │   └── vite.config.ts      Vite config, including the /api dev proxy
 ├── server/                 Express + TypeScript backend
+│   ├── prisma/
+│   │   ├── schema.prisma   Data model: users, links, clicks
+│   │   └── migrations/     SQL migrations, committed to Git
 │   ├── src/
 │   │   ├── app.ts          Builds the Express app (routes, 404 and error handling)
-│   │   ├── app.test.ts     API tests (Vitest + Supertest)
-│   │   └── index.ts        Starts the HTTP server
+│   │   ├── index.ts        Validates the environment, starts the server, shuts down cleanly
+│   │   ├── config/         Zod environment validation and env-file selection for Prisma
+│   │   ├── db/             Prisma client factory
+│   │   ├── routes/         Health check handlers
+│   │   └── generated/      Generated Prisma client (not committed; rebuilt on npm install)
+│   ├── test/               Test-database safety helpers and integration test setup
+│   ├── prisma.config.ts    Prisma CLI configuration
+│   ├── vitest.config.ts    Unit test configuration
+│   ├── vitest.integration.config.ts  Integration test configuration (snapurl_test only)
 │   └── .env.example        Server environment variable template
 ├── CLAUDE.md               Project rules and engineering guidelines
 └── .env.example            Full list of environment variables planned for the project
@@ -46,8 +56,7 @@ The `client/` and `server/` folders are separate npm projects, each with its own
 - **Node.js 22.12 or newer** (developed on Node 26). Vitest and Vite require at least this version, and the server scripts use Node's built-in `--env-file-if-exists` flag.
 - **npm** (ships with Node.js).
 - **Git**.
-
-PostgreSQL is not needed yet; it will be required from Milestone 1 onward.
+- **PostgreSQL 18**, running locally on port 5432. Development used the EDB installer for macOS, which puts the tools in `/Library/PostgreSQL/18/bin/`; the commands below use that path. With another installation, use its PostgreSQL 18 `psql` instead.
 
 ## Installation
 
@@ -64,16 +73,75 @@ cd ../client
 npm install
 ```
 
-### Environment variables (optional for now)
+`npm install` in `server/` also generates the Prisma client (`postinstall` runs `prisma generate`).
 
-The server runs without a `.env` file and defaults to port `5050`. To override settings, copy the template and edit it:
+## Database setup
+
+The server needs PostgreSQL: one database for development (`snapurl_dev`) and a separate one for automated tests (`snapurl_test`). Both belong to a dedicated `snapurl` role.
+
+### 1. Create the role and databases
+
+Open `psql` as the PostgreSQL superuser (it asks for the `postgres` password):
+
+```bash
+/Library/PostgreSQL/18/bin/psql -U postgres -h localhost -d postgres
+```
+
+Then run these statements inside `psql`:
+
+```sql
+CREATE ROLE snapurl WITH LOGIN CREATEDB;
+\password snapurl
+CREATE DATABASE snapurl_dev OWNER snapurl;
+CREATE DATABASE snapurl_test OWNER snapurl;
+\q
+```
+
+- `\password` sets the password interactively, so it never appears in your shell history.
+- `CREATEDB` lets `prisma migrate dev` create and drop its temporary "shadow" database. It also allows the role to create any other database on this server, so use it for **local development only**; a production role must not have it.
+
+Check that the role can log in:
+
+```bash
+/Library/PostgreSQL/18/bin/psql -h localhost -U snapurl -d snapurl_dev -c "select current_user"
+```
+
+It should print `snapurl`.
+
+### 2. Create `server/.env` and `server/.env.test`
 
 ```bash
 cd server
 cp .env.example .env
+cp .env.example .env.test
 ```
 
-`.env` files are ignored by Git. Never commit real secrets.
+- In **`.env`**, replace `CHANGE_ME` in `DATABASE_URL` with the `snapurl` password.
+- In **`.env.test`**, do the same, change the database at the end of the URL to `snapurl_test`, **and change `NODE_ENV=development` to `NODE_ENV=test`**. Test commands refuse to run if `.env.test` does not set `NODE_ENV=test`, names any database other than `snapurl_test`, or points at the same database as `.env`.
+- **URL-encoding:** `DATABASE_URL` is a URL, so special characters in the password must be percent-encoded. For example, `@` becomes `%40`, `:` becomes `%3A`, `/` becomes `%2F` and `%` becomes `%25`. A password of only letters and digits avoids this.
+
+Both files are ignored by Git. Never commit real secrets. The server refuses to start without a valid `DATABASE_URL`, and its error messages name the variable but never print its value.
+
+### 3. Apply the migrations
+
+```bash
+cd server
+npm run db:migrate        # development database (snapurl_dev)
+npm run db:migrate:test   # test database (snapurl_test)
+```
+
+Prisma reads the connection URL **only** from the file these scripts name (`.env` or `.env.test`), never from a `DATABASE_URL` exported in your shell, and stops with an error if that file is missing. The scripts use the `VAR=value command` syntax, which works in macOS and Linux shells but not in Windows `cmd`/PowerShell.
+
+### Schema notes
+
+- The schema has three tables: `users`, `links` and `clicks` (see [Implementation status](#implementation-status)).
+- Three CHECK constraints (lowercase emails, lowercase short codes, two-letter uppercase country codes) live only in the migration SQL, because Prisma's schema language cannot express them. Prisma ignores them when comparing schemas, so it never proposes dropping them, but it also cannot tell you if they are missing.
+- Before committing a new migration, confirm the schema and the development database agree. This command changes nothing; an empty migration (exit code 0) means no drift:
+
+  ```bash
+  cd server
+  PRISMA_ENV_FILE=.env npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code
+  ```
 
 ## Running locally
 
@@ -101,8 +169,11 @@ npm run dev
 | Backend API | http://localhost:5050 |
 | Health check (direct) | http://localhost:5050/api/health |
 | Health check (via the Vite proxy) | http://localhost:5173/api/health |
+| Database health check | http://localhost:5050/api/health/db |
 
-The health check returns `200 OK` with `{"status":"ok"}`. The landing page shows **API online** when it can reach this endpoint and **API unreachable** when it cannot.
+The health check returns `200 OK` with `{"status":"ok"}` and never touches the database. The landing page shows **API online** when it can reach this endpoint and **API unreachable** when it cannot.
+
+The database health check runs `SELECT 1` against PostgreSQL. It returns `200` with `{"status":"ok","database":"ok"}` when the database answers, and `503` with `{"status":"error","database":"unreachable"}` when it does not (within about 5 seconds if the server cannot be reached). The server still starts while PostgreSQL is down; only this endpoint reports the problem.
 
 In development, Vite forwards every request starting with `/api` to the backend on port 5050, so the browser only talks to one origin and no CORS configuration is needed.
 
@@ -117,8 +188,22 @@ In development, Vite forwards every request starting with `/api` to the backend 
 | `npm run dev` | Run the TypeScript source with `tsx`, restarting on changes |
 | `npm run build` | Compile to JavaScript in `dist/` |
 | `npm start` | Run the compiled build |
-| `npm run typecheck` | Type-check without emitting files |
-| `npm test` | Run the test suite once |
+| `npm run typecheck` | Type-check without emitting files (source, tests and config files) |
+| `npm test` | Run the unit tests, then the integration tests (needs PostgreSQL and `.env.test`) |
+| `npm run test:unit` | Run the unit tests only (no database needed) |
+| `npm run test:integration` | Run the integration tests against `snapurl_test` only |
+| `npm run db:generate` | Regenerate the Prisma client after changing `schema.prisma` |
+| `npm run db:migrate` | Create and apply migrations on the development database (`.env`) |
+| `npm run db:migrate:test` | Apply existing migrations to the test database (`.env.test`) |
+| `npm run db:studio` | Open Prisma Studio, a visual browser for the development database |
+
+**Integration test safety.** Integration tests empty the `users`, `links` and `clicks` tables before every test, so they only ever run against `snapurl_test`:
+
+- the test database URL comes only from `server/.env.test`, never from your shell;
+- the run stops before connecting if `.env.test` is missing, does not set `NODE_ENV=test`, names a database other than exactly `snapurl_test`, or points at the same database as `.env`;
+- before applying migrations and before every table reset, the tests check that `NODE_ENV` is `test`, that the URL names `snapurl_test`, and that the live connection reports `snapurl_test`.
+
+Before each run, the integration setup applies any pending migrations to `snapurl_test`.
 
 **`client/`**
 
@@ -143,11 +228,29 @@ In development, Vite forwards every request starting with `/api` to the backend 
 - React 19 + Vite + TypeScript frontend styled with Tailwind CSS v4.
 - Vite dev proxy from the frontend to the backend, with a live API status indicator on the landing page.
 
+### Implemented (Milestone 1: database foundation)
+
+- PostgreSQL 18 with Prisma 7, using the `pg` driver adapter. One Prisma client is created at startup and passed into the app, so tests can supply a fake or a test-database client.
+- Database tables, created by the initial migration:
+
+  | Table | Columns | Rules |
+  |---|---|---|
+  | `users` | `id`, `email`, `password_hash`, `name`, `created_at`, `updated_at` | UUID primary key; email unique and lowercase (CHECK) |
+  | `links` | `id`, `user_id`, `short_code`, `original_url`, `created_at`, `updated_at` | Every link has an owner (foreign key to `users`, deleted with the user); short code unique and lowercase (CHECK); indexed by owner |
+  | `clicks` | `id`, `link_id`, `clicked_at`, `referrer`, `user_agent`, `country` | Foreign key to `links`, deleted with the link; country is two uppercase letters or not set (CHECK); indexed by link and time. No IP addresses are stored |
+
+- Environment variables (`NODE_ENV`, `PORT`, `DATABASE_URL`) validated with Zod at startup, with error messages that never include values.
+- Separate development and test databases, with env-file selection that ignores shell variables.
+- `GET /api/health/db` database health check (`200` or `503`).
+- Graceful shutdown: on Ctrl+C or `SIGTERM` the server stops accepting connections, lets in-flight requests finish, then disconnects from the database.
+- Unit tests that need no database, and guarded integration tests against `snapurl_test` covering the schema's constraints, cascades and the database health check.
+
+No user-facing features use the database yet; they arrive with the milestones below.
+
 ### Planned milestones
 
 None of the following features exist yet.
 
-1. **Database:** PostgreSQL and Prisma 7 schema for users, links and clicks.
 2. **Authentication:** registration and login with hashed passwords, JWT in httpOnly cookies and Zod validation.
 3. **Links:** create and manage short URLs, fast redirects and click tracking.
 4. **Analytics:** click statistics and charts with Recharts.
