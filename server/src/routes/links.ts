@@ -1,11 +1,23 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import type { AppDeps } from "../app.js";
 import { createRequireAuth } from "../auth/require-auth.js";
 import { decodeCursor, InvalidCursorError, type Cursor } from "../links/cursor.js";
-import { createLinkBody, listQuery } from "../links/link-schemas.js";
-import { AliasTakenError, createLink, listLinks, toLinkResponse } from "../links/link-service.js";
+import { createLinkBody, linkIdParam, listQuery, updateLinkBody } from "../links/link-schemas.js";
+import {
+  AliasTakenError,
+  createLink,
+  deleteLink,
+  getLink,
+  listLinks,
+  toLinkResponse,
+  updateLinkUrl,
+} from "../links/link-service.js";
 import { createRateLimiter, sendTooManyRequests } from "../security/rate-limiter.js";
 import { sendInvalidBody, sendInvalidQuery } from "./validation-error.js";
+
+// One answer for a malformed id, a missing link and another user's link, so
+// they cannot be told apart (D4). The id is never echoed.
+const sendLinkNotFound = (res: Response) => res.status(404).json({ error: "Link not found" });
 
 // /api/links routes: HTTP only (validation, status codes). The work happens in
 // link-service.ts. The CSRF guard in api-router.ts has already checked Origin,
@@ -15,6 +27,7 @@ export function createLinksRouter(deps: AppDeps): Router {
   const router = Router();
   const { publicBaseUrl } = deps.links;
   const body = createLinkBody(publicBaseUrl);
+  const updateBody = updateLinkBody(publicBaseUrl);
   // Per user id, so one account cannot fill the table (M7).
   // shortcut: counts live in this process's memory (reset on restart, not shared
   // between instances), like the auth limits; use a shared store if we run more than one instance (Milestone 7)
@@ -52,6 +65,30 @@ export function createLinksRouter(deps: AppDeps): Router {
     }
     const page = await listLinks(deps.prisma, req.user!.id, { limit: parsed.data.limit, cursor });
     res.json({ links: page.links.map((link) => toLinkResponse(link, publicBaseUrl)), nextCursor: page.nextCursor });
+  });
+
+  // One of the caller's links (M3). Each route checks the id's format before
+  // any query.
+  router.get("/:id", async (req, res) => {
+    if (!linkIdParam.safeParse(req.params.id).success) return sendLinkNotFound(res);
+    const link = await getLink(deps.prisma, req.user!.id, req.params.id);
+    if (link === null) return sendLinkNotFound(res);
+    res.json(toLinkResponse(link, publicBaseUrl));
+  });
+
+  router.patch("/:id", async (req, res) => {
+    if (!linkIdParam.safeParse(req.params.id).success) return sendLinkNotFound(res);
+    const parsed = updateBody.safeParse(req.body);
+    if (!parsed.success) return sendInvalidBody(res, parsed.error);
+    const link = await updateLinkUrl(deps.prisma, req.user!.id, req.params.id, parsed.data.url);
+    if (link === null) return sendLinkNotFound(res);
+    res.json(toLinkResponse(link, publicBaseUrl));
+  });
+
+  router.delete("/:id", async (req, res) => {
+    if (!linkIdParam.safeParse(req.params.id).success) return sendLinkNotFound(res);
+    if (!(await deleteLink(deps.prisma, req.user!.id, req.params.id))) return sendLinkNotFound(res);
+    res.status(204).end();
   });
 
   return router;

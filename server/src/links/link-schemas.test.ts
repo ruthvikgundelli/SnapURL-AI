@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createLinkBody, listQuery } from "./link-schemas.js";
+import { createLinkBody, linkIdParam, listQuery, updateLinkBody } from "./link-schemas.js";
 
 const PUBLIC_BASE_URL = "https://snap.example";
 const body = createLinkBody(PUBLIC_BASE_URL);
@@ -144,4 +144,58 @@ describe("listQuery", () => {
   it("ignores unknown parameters", () => {
     expect(listQuery.parse({ limit: "5", _: "123" })).toEqual({ limit: 5 });
   });
+});
+
+// Body of PATCH /api/links/:id: only url, with exactly the creation rules.
+// Built inside each test, so the rest of the file still runs before T7 exists.
+describe("updateLinkBody", () => {
+  const update = () => updateLinkBody(PUBLIC_BASE_URL);
+  const updateIssues = (input: unknown) =>
+    update()
+      .safeParse(input)
+      .error?.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })) ?? [];
+
+  it("accepts a URL, trimmed and otherwise kept exactly as submitted", () => {
+    expect(update().parse({ url: "  https://Example.com/New?x=1  " })).toEqual({ url: "https://Example.com/New?x=1" });
+  });
+
+  it("requires url", () => {
+    expect(updateIssues({})).toEqual([{ path: "url", message: "URL is required" }]);
+  });
+
+  // The short code never changes, and expiry arrives with S1 (T14).
+  it.each([
+    ["alias", { url: "https://example.com/", alias: "new-alias" }],
+    ["code", { url: "https://example.com/", code: "abc1234" }],
+    ["expiresAt", { url: "https://example.com/", expiresAt: "2030-01-01T00:00:00Z" }],
+  ])("rejects the unknown key %s", (_label, input) => {
+    expect(updateIssues(input).map((issue) => issue.path)).toEqual([""]);
+  });
+
+  it("applies the creation URL rules", () => {
+    expect(updateIssues({ url: "javascript:alert(1)" })).toEqual([
+      { path: "url", message: "URL must start with http:// or https://" },
+    ]);
+    expect(updateIssues({ url: "https://example.com/a b" })).toEqual([
+      { path: "url", message: "URL must not contain spaces or control characters" },
+    ]);
+    expect(updateIssues({ url: "https://snap.example:8443/x" })).toEqual([
+      { path: "url", message: "URL cannot point to SnapURL itself" },
+    ]);
+  });
+});
+
+// The :id route parameter. Anything that fails is answered with 404 (D4).
+describe("linkIdParam", () => {
+  it("accepts UUIDs in either letter case", () => {
+    expect(linkIdParam.safeParse("0190d6f6-0000-7000-8000-0000000000aa").success).toBe(true);
+    expect(linkIdParam.safeParse("0190D6F6-0000-7000-8000-0000000000AA").success).toBe(true);
+  });
+
+  it.each(["abc", "1", "", "0190d6f6-0000-7000-8000-0000000000a", "0190d6f6-0000-7000-8000-0000000000aa0"])(
+    "rejects %j",
+    (id) => {
+      expect(linkIdParam.safeParse(id).success).toBe(false);
+    },
+  );
 });

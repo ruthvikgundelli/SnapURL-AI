@@ -410,3 +410,213 @@ describe("GET /api/links (cursor pagination)", () => {
     expect(res.body).toEqual({ error: "Authentication required" });
   });
 });
+
+describe("GET/PATCH/DELETE /api/links/:id", () => {
+  const LINK_FIELDS = ["code", "createdAt", "expiresAt", "id", "originalUrl", "shortUrl"];
+  const NOT_FOUND = { error: "Link not found" };
+  // Well-formed, but no link has it.
+  const MISSING_ID = "0190d6f6-0000-7000-8000-00000000dead";
+  let prisma: PrismaClient;
+  let app: ReturnType<typeof createApp>;
+  let alice: { userId: string; cookie: string };
+  let bob: { userId: string; cookie: string };
+
+  beforeAll(async () => {
+    prisma = await getTestPrisma();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 } });
+    alice = await sessionCookieFor(prisma, "alice@example.com");
+    bob = await sessionCookieFor(prisma, "bob@example.com");
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  // Links are created through the real endpoint.
+  async function createLink(body: { url: string; alias?: string }, cookie = alice.cookie) {
+    const res = await request(app).post("/api/links").set("Origin", APP_ORIGIN).set("Cookie", cookie).send(body);
+    expect(res.status).toBe(201);
+    return res.body as { id: string; code: string; originalUrl: string; createdAt: string };
+  }
+
+  type Options = { cookie?: string | null; origin?: string };
+  const withSession = (req: request.Test, options: Options) => {
+    const cookie = options.cookie === undefined ? alice.cookie : options.cookie;
+    return cookie === null ? req : req.set("Cookie", cookie);
+  };
+  const getLink = (id: string, options: Options = {}) => withSession(request(app).get(`/api/links/${id}`), options);
+  const patchLink = (id: string, body: unknown, options: Options = {}) =>
+    withSession(request(app).patch(`/api/links/${id}`).set("Origin", options.origin ?? APP_ORIGIN), options).send(
+      body as object,
+    );
+  const deleteLink = (id: string, options: Options = {}) =>
+    withSession(request(app).delete(`/api/links/${id}`).set("Origin", options.origin ?? APP_ORIGIN), options);
+
+  const storedRow = (id: string) => prisma.link.findUnique({ where: { id } });
+
+  it("GET returns the owner's link with the public fields", async () => {
+    const created = await createLink({ url: "https://example.com/a", alias: "my-link" });
+
+    const res = await getLink(created.id);
+
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body).sort()).toEqual(LINK_FIELDS);
+    expect(res.body).toEqual({
+      id: created.id,
+      code: "my-link",
+      shortUrl: `${PUBLIC_BASE_URL}/my-link`,
+      originalUrl: "https://example.com/a",
+      expiresAt: null,
+      createdAt: created.createdAt,
+    });
+  });
+
+  it("PATCH changes only the URL and returns 200 with the updated link", async () => {
+    const created = await createLink({ url: "https://example.com/old", alias: "my-link" });
+
+    const res = await patchLink(created.id, { url: "  https://Example.org/New?x=1  " });
+
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body).sort()).toEqual(LINK_FIELDS);
+    expect(res.body).toMatchObject({
+      id: created.id,
+      code: "my-link",
+      shortUrl: `${PUBLIC_BASE_URL}/my-link`,
+      originalUrl: "https://Example.org/New?x=1",
+      createdAt: created.createdAt,
+    });
+    expect((await getLink(created.id)).body.originalUrl).toBe("https://Example.org/New?x=1");
+    expect(await storedRow(created.id)).toMatchObject({
+      userId: alice.userId,
+      shortCode: "my-link",
+      originalUrl: "https://Example.org/New?x=1",
+    });
+  });
+
+  it("DELETE returns 204 with no body, and the link is gone", async () => {
+    const created = await createLink({ url: "https://example.com/a" });
+
+    const res = await deleteLink(created.id);
+
+    expect(res.status).toBe(204);
+    expect(res.text).toBe("");
+    const after = await getLink(created.id);
+    expect(after.status).toBe(404);
+    expect(after.body).toEqual(NOT_FOUND);
+    expect(await storedRow(created.id)).toBeNull();
+  });
+
+  // 404, not 403, so other users' links stay hidden (D4).
+  it("returns 404 to another user for GET, PATCH and DELETE, and leaves the link unchanged", async () => {
+    const created = await createLink({ url: "https://example.com/alice" });
+    const before = await storedRow(created.id);
+    const asBob = { cookie: bob.cookie };
+
+    for (const [method, res] of [
+      ["GET", await getLink(created.id, asBob)],
+      ["PATCH", await patchLink(created.id, { url: "https://evil.example/" }, asBob)],
+      ["DELETE", await deleteLink(created.id, asBob)],
+    ] as const) {
+      expect(res.status, method).toBe(404);
+      expect(res.body, method).toEqual(NOT_FOUND);
+    }
+    expect(await storedRow(created.id)).toEqual(before);
+  });
+
+  it.each([
+    ["a malformed id", "not-a-uuid"],
+    ["a well-formed id that does not exist", MISSING_ID],
+  ])("returns 404 for %s with all three methods", async (_label, id) => {
+    for (const [method, res] of [
+      ["GET", await getLink(id)],
+      ["PATCH", await patchLink(id, { url: "https://example.com/" })],
+      ["DELETE", await deleteLink(id)],
+    ] as const) {
+      expect(res.status, method).toBe(404);
+      expect(res.body, method).toEqual(NOT_FOUND);
+    }
+  });
+
+  it.each([
+    ["alias", { url: "https://example.com/new", alias: "other" }],
+    ["code", { url: "https://example.com/new", code: "abc1234" }],
+  ])("PATCH with %s returns 400 and changes nothing", async (_label, body) => {
+    const created = await createLink({ url: "https://example.com/old", alias: "my-link" });
+    const before = await storedRow(created.id);
+
+    const res = await patchLink(created.id, body);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Invalid request body");
+    expect(await storedRow(created.id)).toEqual(before);
+  });
+
+  it.each([
+    ["a non-http URL", "javascript:alert(1)", "URL must start with http:// or https://"],
+    ["SnapURL's own host", `${PUBLIC_BASE_URL}/abc1234`, "URL cannot point to SnapURL itself"],
+  ])("PATCH with %s returns 400 and changes nothing", async (_label, url, message) => {
+    const created = await createLink({ url: "https://example.com/old" });
+    const before = await storedRow(created.id);
+
+    const res = await patchLink(created.id, { url });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Invalid request body", issues: [{ path: "url", message }] });
+    expect(await storedRow(created.id)).toEqual(before);
+  });
+
+  // Clicks go through the database's ON DELETE CASCADE, not application code.
+  it("DELETE removes the link's clicks and leaves other links' clicks", async () => {
+    const doomed = await createLink({ url: "https://example.com/doomed" });
+    const kept = await createLink({ url: "https://example.com/kept" });
+    await prisma.click.createMany({
+      data: [{ linkId: doomed.id }, { linkId: doomed.id }, { linkId: doomed.id }, { linkId: kept.id }],
+    });
+
+    expect((await deleteLink(doomed.id)).status).toBe(204);
+
+    expect(await prisma.click.count({ where: { linkId: doomed.id } })).toBe(0);
+    expect(await prisma.click.count({ where: { linkId: kept.id } })).toBe(1);
+  });
+
+  // A documented consequence of M3: the code becomes free again.
+  it("after DELETE, the same alias can be created again", async () => {
+    const first = await createLink({ url: "https://example.com/first", alias: "spring-sale" });
+    expect((await deleteLink(first.id)).status).toBe(204);
+
+    const second = await createLink({ url: "https://example.com/second", alias: "spring-sale" });
+
+    expect(second.code).toBe("spring-sale");
+    expect(second.id).not.toBe(first.id);
+  });
+
+  it("returns 401 without a session for all three methods, and changes nothing", async () => {
+    const created = await createLink({ url: "https://example.com/a" });
+    const before = await storedRow(created.id);
+    const anonymous = { cookie: null };
+
+    for (const [method, res] of [
+      ["GET", await getLink(created.id, anonymous)],
+      ["PATCH", await patchLink(created.id, { url: "https://example.com/b" }, anonymous)],
+      ["DELETE", await deleteLink(created.id, anonymous)],
+    ] as const) {
+      expect(res.status, method).toBe(401);
+      expect(res.body, method).toEqual({ error: "Authentication required" });
+    }
+    expect(await storedRow(created.id)).toEqual(before);
+  });
+
+  it("returns 403 for PATCH and DELETE from a foreign Origin, and changes nothing", async () => {
+    const created = await createLink({ url: "https://example.com/a" });
+    const before = await storedRow(created.id);
+    const foreign = { origin: "https://evil.example" };
+
+    expect((await patchLink(created.id, { url: "https://example.com/b" }, foreign)).status).toBe(403);
+    expect((await deleteLink(created.id, foreign)).status).toBe(403);
+    expect(await storedRow(created.id)).toEqual(before);
+  });
+});

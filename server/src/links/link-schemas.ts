@@ -41,6 +41,16 @@ export function createLinkBody(publicBaseUrl: string) {
 
 export type CreateLinkInput = z.infer<ReturnType<typeof createLinkBody>>;
 
+// Body of PATCH /api/links/:id: only the destination URL, with the creation
+// rules. .strict() refuses anything else, so the code or alias never changes.
+export function updateLinkBody(publicBaseUrl: string) {
+  return z.object({ url: destinationUrl(publicBaseUrl) }).strict();
+}
+
+// The :id route parameter. Checked before any query, because PostgreSQL rejects
+// a malformed uuid with an error; the route answers it with 404 (D4).
+export const linkIdParam = z.uuid();
+
 const LIMIT_RULE = "Limit must be a whole number from 1 to 100";
 
 // Query of GET /api/links. Express gives strings, or arrays when a parameter is

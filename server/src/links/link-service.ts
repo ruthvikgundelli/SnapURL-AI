@@ -83,6 +83,27 @@ export async function listLinks(
   return { links, nextCursor };
 }
 
+// Every query below matches both id and userId, so another user's link behaves
+// exactly like a missing one (M3). "Not found" is null or false.
+export function getLink(prisma: PrismaClient, userId: string, id: string): Promise<Link | null> {
+  return prisma.link.findFirst({ where: { id, userId } });
+}
+
+// Only originalUrl is written: the short code never changes. Then re-read, which
+// is null if the link was deleted in between.
+export async function updateLinkUrl(prisma: PrismaClient, userId: string, id: string, url: string): Promise<Link | null> {
+  const { count } = await prisma.link.updateMany({ where: { id, userId }, data: { originalUrl: url } });
+  if (count === 0) return null;
+  return getLink(prisma, userId, id);
+}
+
+// A hard delete. The link's clicks go with it through the database's
+// ON DELETE CASCADE, and its code becomes free to reuse.
+export async function deleteLink(prisma: PrismaClient, userId: string, id: string): Promise<boolean> {
+  const { count } = await prisma.link.deleteMany({ where: { id, userId } });
+  return count === 1;
+}
+
 export function toLinkResponse(link: Link, publicBaseUrl: string): LinkResponse {
   return {
     id: link.id,
