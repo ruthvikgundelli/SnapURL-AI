@@ -202,6 +202,43 @@ describe("database schema (users, links, clicks)", () => {
     ]);
   });
 
+  // @prisma/adapter-pg sends and parses timestamps without a UTC offset, so it
+  // is only correct in a UTC session. These fail by the server's offset (e.g.
+  // 5 h 30 m under Asia/Kolkata) if createPrismaClient stops forcing UTC.
+  describe("time zones", () => {
+    it("runs the database session in UTC", async () => {
+      const [session] = await prisma.$queryRaw<{ tz: string }[]>`SELECT current_setting('TimeZone') AS tz`;
+      expect(session?.tz).toBe("UTC");
+    });
+
+    it("stores a Date written through Prisma at the same instant", async () => {
+      const user = await createUser();
+      await prisma.link.create({
+        data: {
+          userId: user.id,
+          shortCode: "tzwrite",
+          originalUrl: "https://example.com/",
+          expiresAt: new Date("2030-01-01T00:00:00.000Z"),
+        },
+      });
+
+      const [stored] = await prisma.$queryRaw<{ expires_utc: string }[]>`
+        SELECT to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') AS expires_utc
+        FROM links WHERE short_code = 'tzwrite'`;
+      expect(stored?.expires_utc).toBe("2030-01-01T00:00:00");
+    });
+
+    it("reads a timestamp written in SQL as the same instant", async () => {
+      const [row] = await prisma.$queryRaw<{ value: Date }[]>`SELECT '2030-01-01T00:00:00Z'::timestamptz AS value`;
+      expect(row?.value.toISOString()).toBe("2030-01-01T00:00:00.000Z");
+    });
+
+    it("reads the database clock in agreement with the JavaScript clock", async () => {
+      const [row] = await prisma.$queryRaw<{ dbNow: Date }[]>`SELECT now() AS "dbNow"`;
+      expect(Math.abs((row?.dbNow.getTime() ?? 0) - Date.now())).toBeLessThan(5_000);
+    });
+  });
+
   describe("clicks", () => {
     it("stores a click with country, referrer and user agent, and no IP field", async () => {
       const user = await createUser();
