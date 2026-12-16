@@ -8,7 +8,7 @@ Last updated: 2026-12-16 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T2 of T1–T17 done |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T3 of T1–T17 done |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -96,12 +96,34 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - 14 new unit tests, written first; they failed before the module existed
   - unit 272/272 ✅, typecheck ✅, `git diff --check` clean
   - removing each reserved-word rule, or the lowercasing, makes a test fail
-- Next: T3 (migration: link expiry column, owner list index, `created_at` precision), pending approval.
+- **T3** "feat(db): add link expiry and owner list index" (`4afe9ef`): complete
+  - Migration `20261216032854_links_expiry_and_owner_index`, generated with `--create-only`, SQL reviewed, then applied to `snapurl_dev` and `snapurl_test` (both report the schema up to date)
+    - added nullable `links.expires_at TIMESTAMPTZ(6)`; null means the link never expires
+    - changed `links.created_at` to `TIMESTAMPTZ(3)` (D1); both databases had 0 links, so no value was rounded
+    - replaced `links_user_id_idx` with `links_user_id_created_at_id_idx (user_id, created_at DESC, id DESC)`
+  - Five new integration assertions in `src/db/schema.int.test.ts`:
+    - the column types and precision
+    - a new link has no expiry, and an expiry is stored when given
+    - `created_at` is rounded to the millisecond
+    - the new index exists and replaces the old one
+    - all four hand-written CHECK constraints are kept
+- T3 verification (reported by Claude, run locally):
+  - typecheck ✅, build ✅, unit 272/272 ✅, integration 46/46 ✅, `git diff --check` clean
+- **Open issue found during T3: time zones.** It appears to predate T3 and needs its own investigation before any fix.
+  - Observed, against `snapurl_test`:
+    - a `Date` of `2030-01-01T00:00:00.000Z` written through Prisma was read back in SQL (`AT TIME ZONE 'UTC'`) as `2029-12-31T18:30:00.000`, 5 h 30 m early
+    - a value inserted in raw SQL as `10:00Z` was read back through Prisma as `15:30Z`
+    - Prisma-only round trips return the original value
+    - the PostgreSQL session reports `TimeZone = Asia/Kolkata` (UTC+05:30)
+  - Suspected cause, not yet verified: `@prisma/adapter-pg` exchanges timestamps without a UTC offset, so the session time zone is applied on writes and reads.
+  - Not yet checked: the adapter's actual serialization, any relevant adapter or connection settings, and the correct fix. Until it's resolved, SQL-side time comparisons (such as `now()`) and raw SQL can disagree with Prisma by the session's UTC offset.
+- Next: T4 (`POST /api/links`), not started. It waits for approval and for the decision on the time-zone issue.
 
 ## Deferred (with when)
+- Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval
 - Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 T11 (bounded graceful shutdown)
 - ~~README: server lets shell DATABASE_URL win, Prisma CLI doesn't~~: done (README "Shell variables and the server" note, Milestone 2 closure)
-- IP-column test regex too broad (`schema.int.test.ts:141`): next change to `clicks`
+- IP-column test regex too broad (`schema.int.test.ts:229`): next change to `clicks`
 - Unfailable NODE_ENV check in `test/global-setup.ts`; `.env.test`-only name match in `prisma-env.ts`: later test cleanup
 - Prisma CLI can't use a process-env DATABASE_URL (Railway): before deployment, Milestone 7
 - ~~Milestone 3 plan (frozen): carry /api/health/db into createApiRouter; "only route" wording stale~~: done in Milestone 3 T1 (`/api/health/db` is served by `createApiRouter`). The frozen plan is superseded by `docs/MILESTONE-3-REQUIREMENTS.md`
