@@ -8,7 +8,7 @@ Last updated: 2026-12-16 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T4 of T1–T17 done; T5 next |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T5 of T1–T17 done; T6 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -155,10 +155,26 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - before staging, the four code-generation guarantees were checked in the source and its tests (7 base36 characters from `crypto.randomInt`, reserved codes regenerated, at most 5 random-code attempts, alias clash not retried); link unit tests 49/49 ✅
 - T4 checks **independently confirmed by the developer**: the full staged diff was reviewed and approved before the commit. Git confirms the commit: exactly 20 files, 617 insertions, 35 deletions; the staged diff was byte-identical to the reviewed one. No independent review agent was run for T4.
 - Git status after T4: `develop` at `361ad75`, 35 commits ahead of `origin/develop`, not pushed. The only working-tree changes are off-limits and untouched: the deleted `frontend/.gitkeep`, untracked `frontend/` pages, `experiment/` and `HANDOFF.md` (this `STATE.md` update is uncommitted).
-- Remaining tasks, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks at T4 completion (historical record; superseded by the post-T5 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T5 creation rate limit, T6 list with cursor pagination, T7 get/update/delete by id, T8 redirect, T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T5** (rate-limit link creation), not started; waits for approval.
+- **T5** "feat(links): rate-limit link creation per user" (`2fac97c`): complete
+  - `LINK_CREATE_LIMIT_PER_MINUTE` in `src/config/env.ts`: a positive whole number, default 30; an empty value also gives 30; `0`, negative numbers, decimals and non-numbers are rejected with "must be a positive whole number". Added to both `.env.example` files.
+  - `LinkConfig` gains the required `createLimitPerMinute` (D5); `index.ts` passes the validated value
+  - `src/routes/links.ts`: one limiter per links router, built in `createLinksRouter` with the existing `createRateLimiter({ limit, windowMs: 60_000 })`, keyed by the user id; refused requests get `sendTooManyRequests` (429 with `Retry-After`)
+    - per user and in memory only, with a `// shortcut:` comment matching the auth limiter's (per process until Milestone 7); no Redis, no new dependencies
+    - order of checks on `POST /api/links`: CSRF (403) → authentication (401) → rate limit (429) → validation (400) → create (201 / 409). Requests without a session are not counted; invalid bodies and alias clashes are.
+  - Tests, written first and reviewed red: 7 `env.test.ts` tests and 5 integration tests with a limit of 2 through deps (3rd create 429 with `Retry-After`; a second user unaffected; a new app resets the window; counted before validation; 401s not counted). The `TEST_LINKS` fixtures in five existing test files gained the new field.
+- T5 verification, **reported by Claude** (run locally at the final working tree before `2fac97c`; not re-run by anyone else):
+  - red phase: `env.test.ts` 7 failed / 47 passed; `links.int.test.ts` 4 failed / 9 passed (the 401 ordering test already passed)
+  - after implementation: typecheck ✅, unit 321/321 ✅, integration 63/63 ✅, build ✅, `git diff --check` clean
+  - live check against the built server and `snapurl_dev`: creates 1–30 returned 201, the 31st returned 429, and a further request showed `Retry-After: 60`; clean shutdown
+- T5 commit: made by the developer. Claude confirmed with Git that it contains the same 13 files (155 insertions, 16 deletions) and is byte-identical to the reviewed diff. No independent review agent was run for T5.
+- Git status after T5: `develop` at `2fac97c`, 37 commits ahead of `origin/develop`, not pushed. The working tree contains this uncommitted `STATE.md` update and the pre-existing off-limits changes.
+- Remaining tasks after T5, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T6 list with cursor pagination, T7 get/update/delete by id, T8 redirect, T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T6** (`GET /api/links` with cursor pagination), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -173,12 +189,14 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - scrypt memory: about 128 MiB per hash, at most 2 at once (Task 2 benchmark: peak RSS +257 MiB at concurrency 2); measure and tune concurrency for the container at Milestone 7
 - Prod `postinstall` needs `prisma` devDependency; Vite proxy port hard-coded; POSIX-only scripts: Milestone 7
 - Rate limiting behind Railway's proxy: configure Express `trust proxy` correctly, otherwise every request appears to come from the proxy and all users share one address limit: Milestone 7
+- README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` and its 429: Milestone 3 T13 (docs closure)
 - Rate-limit counts are per process (reset on restart, not shared): evaluate a shared store if more than one server instance is deployed: Milestone 7
 - Deployment topology and the session cookie (Revision 3's D16): different origins are not necessarily different sites, but the default Vercel (`*.vercel.app`) and Railway (`*.up.railway.app`) domains are separate sites, so calls from the client to the API would be cross-site and the `SameSite=Lax` session cookie would not be sent. `APP_ORIGIN` must also be the client's origin. Plan same-site serving (for example the client and API on subdomains of one custom domain, or the API behind the client's domain), or else revisit the cookie and CSRF settings: Milestone 7
 
 ## Optional cleanup (not blockers)
 - `snapurl_dev` has one throwaway account from the Task 5 curl checks, `demo-1797375687@example.com`; delete it if you want a clean dev database
 - `snapurl_dev` also has the T4 live-check account `t4-live-check@example.com` and its 2 links (codes `5hbpjmr` and `t4-live`); same option
+- `snapurl_dev` also has the T5 live-check account `t5-live-check@example.com` and its 30 links; keep them for now (developer decision, not to be deleted)
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
