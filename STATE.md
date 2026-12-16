@@ -109,18 +109,28 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
     - all four hand-written CHECK constraints are kept
 - T3 verification (reported by Claude, run locally):
   - typecheck ✅, build ✅, unit 272/272 ✅, integration 46/46 ✅, `git diff --check` clean
-- **Open issue found during T3: time zones.** It appears to predate T3 and needs its own investigation before any fix.
-  - Observed, against `snapurl_test`:
-    - a `Date` of `2030-01-01T00:00:00.000Z` written through Prisma was read back in SQL (`AT TIME ZONE 'UTC'`) as `2029-12-31T18:30:00.000`, 5 h 30 m early
-    - a value inserted in raw SQL as `10:00Z` was read back through Prisma as `15:30Z`
-    - Prisma-only round trips return the original value
-    - the PostgreSQL session reports `TimeZone = Asia/Kolkata` (UTC+05:30)
-  - Suspected cause, not yet verified: `@prisma/adapter-pg` exchanges timestamps without a UTC offset, so the session time zone is applied on writes and reads.
-  - Not yet checked: the adapter's actual serialization, any relevant adapter or connection settings, and the correct fix. Until it's resolved, SQL-side time comparisons (such as `now()`) and raw SQL can disagree with Prisma by the session's UTC offset.
-- Next: T4 (`POST /api/links`), not started. It waits for approval and for the decision on the time-zone issue.
+- **Time-zone issue found during T3: fixed** in "fix(db): run database sessions in UTC" (`5ba0cab`)
+  - Observed: Prisma and SQL disagreed by 5 h 30 m on writes, reads and SQL `now()`. Prisma-only round trips hid it.
+  - Root cause, verified in the `@prisma/adapter-pg` 7.10.1 source:
+    - its timestamp handling assumes a UTC session: it sends a `Date` as UTC clock text with no offset (`formatDateTime`), and when parsing `timestamptz` it replaces PostgreSQL's offset with `+00:00` (`normalize_timestamptz`)
+    - the local PostgreSQL server sets `TimeZone = Asia/Kolkata` (source: configuration file), so sessions used that time zone
+  - Fix: `options: "-c TimeZone=UTC"` in the shared factory `src/db/create-prisma.ts`, which the server (dev and production) and the integration tests all use
+    - The server's own setting and the Prisma schema and migrations are unchanged.
+  - Four regression tests in `src/db/schema.int.test.ts` ("time zones"):
+    - the session runs in UTC
+    - a `Date` written through Prisma is stored at the same instant
+    - a timestamp written in SQL reads back as the same instant
+    - SQL `now()` agrees with the JavaScript clock
+  - Results:
+    - Before the fix, all four failed and showed the 5 h 30 m difference: `Asia/Kolkata`, `2029-12-31T18:30:00`, `2030-01-01T05:30:00.000Z`, and 19,800,000 ms.
+    - After the fix, all four passed.
+  - Verification (reported by Claude, run locally): typecheck ✅, unit 272/272 ✅, integration 50/50 ✅, build ✅, `git diff --check` clean
+    - `snapurl_dev` and `snapurl_test` were both checked with read-only probes: UTC session, writes and reads at the correct instant, SQL `now()` within a few ms of the JavaScript clock
+  - The dev user's timestamps were deliberately left unchanged. They may be approximately 5 h 30 m earlier than intended, but their original intended values have not been independently established. Prisma now reads the stored values as they are. No feature displays them yet.
+- Next: T4 (`POST /api/links`), not started; waits for approval.
 
 ## Deferred (with when)
-- Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval
+- ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
 - Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 T11 (bounded graceful shutdown)
 - ~~README: server lets shell DATABASE_URL win, Prisma CLI doesn't~~: done (README "Shell variables and the server" note, Milestone 2 closure)
 - IP-column test regex too broad (`schema.int.test.ts:229`): next change to `clicks`
