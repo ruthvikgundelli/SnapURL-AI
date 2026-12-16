@@ -135,6 +135,71 @@ describe("database schema (users, links, clicks)", () => {
       expect(updated.updatedAt.getTime()).toBeGreaterThan(link.updatedAt.getTime());
       expect(updated.createdAt.getTime()).toBe(link.createdAt.getTime());
     });
+
+    it("has a nullable timestamptz expires_at and a millisecond-precision created_at", async () => {
+      const columns = await prisma.$queryRaw<
+        { column_name: string; data_type: string; is_nullable: string; datetime_precision: number }[]
+      >`
+        SELECT column_name, data_type, is_nullable, datetime_precision FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'links' AND column_name IN ('expires_at', 'created_at')
+        ORDER BY column_name`;
+      expect(columns).toEqual([
+        { column_name: "created_at", data_type: "timestamp with time zone", is_nullable: "NO", datetime_precision: 3 },
+        { column_name: "expires_at", data_type: "timestamp with time zone", is_nullable: "YES", datetime_precision: 6 },
+      ]);
+    });
+
+    it("gives a new link no expiry, and stores one when given", async () => {
+      const user = await createUser();
+      expect((await createLink(user.id)).expiresAt).toBeNull();
+
+      const expiresAt = new Date("2030-01-01T00:00:00.000Z");
+      const link = await prisma.link.create({
+        data: { userId: user.id, shortCode: "expiring", originalUrl: "https://example.com/", expiresAt },
+      });
+      expect(link.expiresAt?.toISOString()).toBe(expiresAt.toISOString());
+    });
+
+    // PostgreSQL rounds (not truncates) to the column's precision. Written and
+    // read in SQL, as UTC text, so the check does not depend on time zones.
+    it("rounds created_at to the nearest millisecond", async () => {
+      const user = await createUser();
+      await prisma.$executeRaw`
+        INSERT INTO links (id, user_id, short_code, original_url, created_at, updated_at)
+        VALUES ('0190d6f6-0000-7000-8000-000000000001'::uuid, ${user.id}::uuid, 'rounded', 'https://example.com/',
+                '2026-12-16T10:00:00.1236Z', now())`;
+
+      const [stored] = await prisma.$queryRaw<{ created_utc: string }[]>`
+        SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS created_utc
+        FROM links WHERE short_code = 'rounded'`;
+      expect(stored?.created_utc).toBe("2026-12-16T10:00:00.124000");
+    });
+
+    it("indexes links by (user_id, created_at DESC, id DESC) for the owner's list, replacing the plain user_id index", async () => {
+      const indexes = await prisma.$queryRaw<{ indexname: string; indexdef: string }[]>`
+        SELECT indexname, indexdef FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'links' AND indexname LIKE 'links_user_id%'`;
+      expect(indexes).toEqual([
+        {
+          indexname: "links_user_id_created_at_id_idx",
+          indexdef:
+            "CREATE INDEX links_user_id_created_at_id_idx ON public.links USING btree (user_id, created_at DESC, id DESC)",
+        },
+      ]);
+    });
+  });
+
+  it("keeps every hand-written CHECK constraint", async () => {
+    const constraints = await prisma.$queryRaw<{ conname: string }[]>`
+      SELECT conname FROM pg_constraint
+      WHERE contype = 'c' AND connamespace = 'public'::regnamespace
+      ORDER BY conname`;
+    expect(constraints.map((constraint) => constraint.conname)).toEqual([
+      "clicks_country_format_chk",
+      "links_short_code_lowercase_chk",
+      "users_email_lowercase_chk",
+      "users_token_version_nonnegative_chk",
+    ]);
   });
 
   describe("clicks", () => {

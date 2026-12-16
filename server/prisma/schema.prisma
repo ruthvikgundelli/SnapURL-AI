@@ -36,17 +36,22 @@ model User {
 }
 
 model Link {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  userId      String   @map("user_id") @db.Uuid
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
   // Random codes and custom aliases share this column; stored lowercase.
-  shortCode   String   @unique @map("short_code") @db.VarChar(64)
-  originalUrl String   @map("original_url")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shortCode   String    @unique @map("short_code") @db.VarChar(64)
+  originalUrl String    @map("original_url")
+  // Null means the link never expires.
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(6)
+  // Millisecond precision, matching JavaScript Date, so a list cursor built
+  // from a returned createdAt compares exactly with the stored value.
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   clicks      Click[]
 
-  @@index([userId])
+  // Serves the owner's link list (newest first) and user lookups.
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("links")
 }
 
