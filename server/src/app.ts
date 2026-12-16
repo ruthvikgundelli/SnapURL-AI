@@ -19,11 +19,18 @@ export interface AuthConfig extends SessionTokenConfig, CookieConfig {
   appOrigin: string;
 }
 
+// Link settings, built by index.ts from the validated environment: the public
+// origin short links are served from, e.g. "https://snap.example".
+export interface LinkConfig {
+  publicBaseUrl: string;
+}
+
 // Everything the app needs from outside. index.ts passes the real objects;
 // tests pass fakes. (Milestone 3 adds more fields here.)
 export interface AppDeps {
   prisma: PrismaClient;
   auth: AuthConfig;
+  links: LinkConfig;
   // Tests may inject a registry to inspect what was mounted.
   routeRegistry?: RouteRegistry;
 }

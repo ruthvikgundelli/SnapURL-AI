@@ -12,6 +12,8 @@ const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
 const PORT_RULE = "must be an integer between 1 and 65535";
 const JWT_SECRET_MIN_LENGTH = 43; // 256 bits as base64url (D5)
 const DEFAULT_APP_ORIGIN = "http://localhost:5173"; // the Vite dev server (D9)
+const DEFAULT_PUBLIC_BASE_URL = "http://localhost:5050"; // this server in development (Milestone 3, D2)
+const BARE_ORIGIN_RULE = "must be a bare http(s) origin such as https://example.com (no path, query or credentials)";
 
 function isPostgresUrl(value: string): boolean {
   if (!URL.canParse(value)) return false;
@@ -35,6 +37,18 @@ function isBareHttpOrigin(value: string): boolean {
     url.pathname === "/" &&
     url.search === "" &&
     url.hash === ""
+  );
+}
+
+// An optional bare http(s) origin, stored normalised, e.g. "https://example.com".
+function bareHttpOrigin() {
+  return z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .refine(isBareHttpOrigin, { error: BARE_ORIGIN_RULE })
+      .transform((value) => new URL(value).origin)
+      .optional(),
   );
 }
 
@@ -81,24 +95,24 @@ const envSchema = databaseEnvSchema
         .refine((value) => !isPlaceholderSecret(value), { error: "must not be a placeholder value" }),
     ),
     // The browser origin allowed to call the API, stored as e.g. "https://example.com".
-    APP_ORIGIN: z.preprocess(
-      emptyToUndefined,
-      z
-        .string()
-        .refine(isBareHttpOrigin, {
-          error: "must be a bare http(s) origin such as https://example.com (no path, query or credentials)",
-        })
-        .transform((value) => new URL(value).origin)
-        .optional(),
-    ),
+    APP_ORIGIN: bareHttpOrigin(),
+    // The public origin short links are served from, e.g. "https://snap.example".
+    PUBLIC_BASE_URL: bareHttpOrigin(),
   })
-  // APP_ORIGIN depends on NODE_ENV: required in production, a local default elsewhere.
+  // Both origins depend on NODE_ENV: required in production, a local default elsewhere.
   .superRefine((env, ctx) => {
-    if (env.NODE_ENV === "production" && env.APP_ORIGIN === undefined) {
-      ctx.addIssue({ code: "custom", path: ["APP_ORIGIN"], message: "is required when NODE_ENV=production" });
+    if (env.NODE_ENV !== "production") return;
+    for (const name of ["APP_ORIGIN", "PUBLIC_BASE_URL"] as const) {
+      if (env[name] === undefined) {
+        ctx.addIssue({ code: "custom", path: [name], message: "is required when NODE_ENV=production" });
+      }
     }
   })
-  .transform((env) => ({ ...env, APP_ORIGIN: env.APP_ORIGIN ?? DEFAULT_APP_ORIGIN }));
+  .transform((env) => ({
+    ...env,
+    APP_ORIGIN: env.APP_ORIGIN ?? DEFAULT_APP_ORIGIN,
+    PUBLIC_BASE_URL: env.PUBLIC_BASE_URL ?? DEFAULT_PUBLIC_BASE_URL,
+  }));
 
 export type DatabaseEnv = z.infer<typeof databaseEnvSchema>;
 export type Env = z.infer<typeof envSchema>;

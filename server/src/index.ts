@@ -46,7 +46,8 @@ function main(): void {
     appOrigin: env.APP_ORIGIN,
     secureCookie: env.NODE_ENV === "production",
   };
-  const server = createApp({ prisma, auth }).listen(env.PORT);
+  const links = { publicBaseUrl: env.PUBLIC_BASE_URL };
+  const server = createApp({ prisma, auth, links }).listen(env.PORT);
 
   server.once("listening", () => {
     console.log(`SnapURL-AI server listening on http://localhost:${env.PORT}`);

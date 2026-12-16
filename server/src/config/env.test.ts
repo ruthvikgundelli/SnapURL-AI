@@ -26,6 +26,7 @@ describe("parseEnv", () => {
       DATABASE_URL: DEV_URL,
       JWT_SECRET: TEST_JWT_SECRET,
       APP_ORIGIN: "http://localhost:5173",
+      PUBLIC_BASE_URL: "http://localhost:5050",
     });
   });
 
@@ -143,7 +144,12 @@ describe("parseEnv: JWT_SECRET and APP_ORIGIN", () => {
   });
 
   it("accepts APP_ORIGIN in production and stores it as a normalised origin", () => {
-    const env = parseEnv({ ...APP_ENV, NODE_ENV: "production", APP_ORIGIN: "HTTPS://SnapURL.Example:443" });
+    const env = parseEnv({
+      ...APP_ENV,
+      NODE_ENV: "production",
+      APP_ORIGIN: "HTTPS://SnapURL.Example:443",
+      PUBLIC_BASE_URL: "https://snap.example",
+    });
     expect(env.APP_ORIGIN).toBe("https://snapurl.example");
   });
 
@@ -172,6 +178,40 @@ describe("parseEnv: JWT_SECRET and APP_ORIGIN", () => {
   ])("rejects APP_ORIGIN=%s (must be a bare http(s) origin)", (origin) => {
     const error = expectInvalid({ ...APP_ENV, APP_ORIGIN: origin });
     expect(issueFor(error, "APP_ORIGIN")).toBeDefined();
+  });
+});
+
+// The public origin short links are served from (Milestone 3, D2).
+describe("parseEnv: PUBLIC_BASE_URL", () => {
+  const issueFor = (error: EnvValidationError, name: string) =>
+    error.issues.find((issue) => issue.startsWith(`${name}:`));
+
+  it("defaults to http://localhost:5050 outside production", () => {
+    expect(parseEnv({ ...APP_ENV, NODE_ENV: "test" }).PUBLIC_BASE_URL).toBe("http://localhost:5050");
+    expect(parseEnv({ ...APP_ENV, PUBLIC_BASE_URL: "" }).PUBLIC_BASE_URL).toBe("http://localhost:5050");
+  });
+
+  it("requires PUBLIC_BASE_URL in production", () => {
+    const error = expectInvalid({ ...APP_ENV, NODE_ENV: "production", APP_ORIGIN: "https://app.example" });
+    expect(error.issues).toEqual(["PUBLIC_BASE_URL: is required when NODE_ENV=production"]);
+  });
+
+  it("stores it as a normalised origin, without a trailing slash", () => {
+    expect(parseEnv({ ...APP_ENV, PUBLIC_BASE_URL: "HTTPS://Snap.Example:443/" }).PUBLIC_BASE_URL).toBe(
+      "https://snap.example",
+    );
+  });
+
+  it.each([
+    "https://snap.example/links",
+    "https://snap.example?x=1",
+    "https://user:password@snap.example",
+    "ftp://snap.example",
+    "not a url",
+  ])("rejects PUBLIC_BASE_URL=%s (must be a bare http(s) origin) without echoing it", (value) => {
+    const error = expectInvalid({ ...APP_ENV, PUBLIC_BASE_URL: value });
+    expect(issueFor(error, "PUBLIC_BASE_URL")).toBeDefined();
+    expect(error.message).not.toContain(value);
   });
 });
 

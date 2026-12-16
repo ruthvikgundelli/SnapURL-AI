@@ -10,6 +10,9 @@ const TEST_AUTH = {
   secureCookie: false,
 };
 
+// Link settings for createApp; these tests never create links.
+const TEST_LINKS = { publicBaseUrl: "http://localhost:5050" };
+
 // Nothing listens on loopback port 1, so connecting fails at once (ECONNREFUSED).
 // These tests use the real Prisma client and pg driver but no database.
 const SECRET = "ClosedPortS3cret";
@@ -36,7 +39,7 @@ describe("createPrismaClient", () => {
       const prisma = createPrismaClient(CLOSED_PORT_URL);
       try {
         const started = Date.now();
-        const res = await request(createApp({ prisma, auth: TEST_AUTH })).get("/api/health/db");
+        const res = await request(createApp({ prisma, auth: TEST_AUTH, links: TEST_LINKS })).get("/api/health/db");
 
         expect(res.status).toBe(503);
         expect(res.body).toEqual({ status: "error", database: "unreachable" });

@@ -11,6 +11,9 @@ const AUTH: AuthConfig = {
   appOrigin: APP_ORIGIN,
   secureCookie: false,
 };
+
+// Link settings for createApp; these tests never create links.
+const TEST_LINKS = { publicBaseUrl: "http://localhost:5050" };
 const EMAIL = "alice@example.com";
 const PASSWORD = "correct horse battery";
 
@@ -25,7 +28,7 @@ describe("auth routes (real snapurl_test database)", () => {
   // A new app per test, so every test starts with empty rate-limit counts.
   beforeEach(async () => {
     await resetDatabase(prisma);
-    app = createApp({ prisma, auth: AUTH });
+    app = createApp({ prisma, auth: AUTH, links: TEST_LINKS });
   });
 
   afterAll(async () => {

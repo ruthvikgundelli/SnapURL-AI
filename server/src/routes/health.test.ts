@@ -10,6 +10,9 @@ const TEST_AUTH = {
   secureCookie: false,
 };
 
+// Link settings for createApp; these tests never create links.
+const TEST_LINKS = { publicBaseUrl: "http://localhost:5050" };
+
 const SECRET = "S3cretPw";
 
 // A stand-in for Prisma: only `$queryRaw` is used by the health check.
@@ -29,7 +32,7 @@ describe("health endpoints", () => {
 
   it("GET /api/health/db returns 200 when the database answers", async () => {
     const queryRaw = vi.fn().mockResolvedValue([{ "?column?": 1 }]);
-    const app = createApp({ auth: TEST_AUTH, prisma: fakePrisma(queryRaw) });
+    const app = createApp({ auth: TEST_AUTH, links: TEST_LINKS, prisma: fakePrisma(queryRaw) });
 
     const res = await request(app).get("/api/health/db");
 
@@ -44,7 +47,7 @@ describe("health endpoints", () => {
       new Error(`connect ECONNREFUSED postgresql://u:${SECRET}@h/db`),
       { code: "ECONNREFUSED" },
     );
-    const app = createApp({ auth: TEST_AUTH, prisma: fakePrisma(vi.fn().mockRejectedValue(failure)) });
+    const app = createApp({ auth: TEST_AUTH, links: TEST_LINKS, prisma: fakePrisma(vi.fn().mockRejectedValue(failure)) });
 
     const res = await request(app).get("/api/health/db");
 
@@ -61,7 +64,7 @@ describe("health endpoints", () => {
     const failure = Object.assign(new Error("boom"), {
       code: `postgresql://u:${SECRET}@h/db`,
     });
-    const app = createApp({ auth: TEST_AUTH, prisma: fakePrisma(vi.fn().mockRejectedValue(failure)) });
+    const app = createApp({ auth: TEST_AUTH, links: TEST_LINKS, prisma: fakePrisma(vi.fn().mockRejectedValue(failure)) });
 
     const res = await request(app).get("/api/health/db");
 
@@ -71,7 +74,7 @@ describe("health endpoints", () => {
 
   it("GET /api/health returns exactly {status: ok} and never touches the database", async () => {
     const queryRaw = vi.fn();
-    const app = createApp({ auth: TEST_AUTH, prisma: fakePrisma(queryRaw) });
+    const app = createApp({ auth: TEST_AUTH, links: TEST_LINKS, prisma: fakePrisma(queryRaw) });
 
     const res = await request(app).get("/api/health");
 

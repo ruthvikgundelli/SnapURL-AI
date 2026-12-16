@@ -3,6 +3,7 @@ import type { AppDeps } from "../app.js";
 import { createCsrfGuard } from "../security/csrf-guard.js";
 import { createAuthRouter } from "./auth.js";
 import { createDatabaseHealthHandler, healthHandler } from "./health.js";
+import { createLinksRouter } from "./links.js";
 
 // Every API route, with paths relative to /api. createApp mounts this router
 // once, at API_PREFIX. Subrouters for later milestones (links, analytics, AI,
@@ -19,6 +20,7 @@ export function createApiRouter(deps: AppDeps): Router {
   api.get("/health/db", createDatabaseHealthHandler(deps));
 
   api.use("/auth", createAuthRouter(deps));
+  api.use("/links", createLinksRouter(deps));
 
   return api;
 }

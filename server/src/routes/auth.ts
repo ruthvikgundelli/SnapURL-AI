@@ -1,5 +1,4 @@
 import { Router, type Response } from "express";
-import type { z } from "zod";
 import type { AppDeps } from "../app.js";
 import { loginBody, registerBody } from "../auth/auth-schemas.js";
 import { EmailTakenError, login, logout, register } from "../auth/auth-service.js";
@@ -7,6 +6,7 @@ import { clearSessionCookie, readCookie, SESSION_COOKIE_NAME, setSessionCookie }
 import { PasswordHasherBusyError } from "../auth/password.js";
 import { createRequireAuth } from "../auth/require-auth.js";
 import { createRateLimiter, sendTooManyRequests } from "../security/rate-limiter.js";
+import { sendInvalidBody } from "./validation-error.js";
 
 const MINUTE_MS = 60 * 1000;
 
@@ -73,12 +73,6 @@ export function createAuthRouter(deps: AppDeps): Router {
   });
 
   return router;
-}
-
-// 400 with the field paths and our fixed messages; submitted values are never included.
-function sendInvalidBody(res: Response, error: z.ZodError): void {
-  const issues = error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message }));
-  res.status(400).json({ error: "Invalid request body", issues });
 }
 
 // The password hasher's queue is full: ask the client to retry shortly.
