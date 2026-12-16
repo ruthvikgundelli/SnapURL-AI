@@ -9,6 +9,7 @@ import type { SessionTokenConfig } from "./auth/tokens.js";
 import { describeError } from "./errors/describe-error.js";
 import type { PrismaClient } from "./generated/prisma/client.js";
 import { createApiRouter } from "./routes/api-router.js";
+import { createRedirectRouter } from "./routes/redirect.js";
 import { API_PREFIX } from "./routes/reserved-paths.js";
 import { createRouteRegistry, type RouteRegistry } from "./routes/route-registry.js";
 
@@ -50,10 +51,12 @@ export function createApp(deps: AppDeps): Express {
   // Mounting order is fixed:
   // 1. express.json (above)
   // 2. the single parent API router, the only mount at /api
-  // 3. (Milestone 3) the redirect route GET /:code
+  // 3. the redirect route GET /:code, mounted without a path, after /api
   // 4. notFoundHandler, then errorHandler
-  // Every top-level path goes through registry.mount, never a literal app.use path.
+  // Every mount with a top-level path goes through registry.mount.
+  // The redirect router is mounted without a path and claims no top-level segment.
   registry.mount(app, API_PREFIX, createApiRouter(deps));
+  app.use(createRedirectRouter(deps));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -1,0 +1,137 @@
+import request from "supertest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { getTestPrisma, resetDatabase } from "../../test/test-db.js";
+import { createApp, type AuthConfig } from "../app.js";
+import { SESSION_COOKIE_NAME } from "../auth/cookies.js";
+import { signSessionToken } from "../auth/tokens.js";
+import type { PrismaClient } from "../generated/prisma/client.js";
+
+const APP_ORIGIN = "http://localhost:5173";
+const PUBLIC_BASE_URL = "https://snap.example";
+// A fixed, obviously fake signing key: never a real secret.
+const AUTH: AuthConfig = {
+  key: new TextEncoder().encode("test-only-redirect-routes-key-0123456789abcd"),
+  appOrigin: APP_ORIGIN,
+  secureCookie: false,
+};
+const NOT_FOUND = { error: "Short link not found" };
+
+// A user with a valid session cookie, created directly rather than through
+// /api/auth/register, which is already tested and runs a slow password hash.
+async function sessionCookieFor(prisma: PrismaClient, email: string): Promise<{ userId: string; cookie: string }> {
+  const user = await prisma.user.create({ data: { email, passwordHash: "not-a-real-hash" } });
+  const token = await signSessionToken(AUTH, { userId: user.id, tokenVersion: 0 });
+  return { userId: user.id, cookie: `${SESSION_COOKIE_NAME}=${token}` };
+}
+
+describe("GET /:code redirect (real snapurl_test database)", () => {
+  let prisma: PrismaClient;
+  let app: ReturnType<typeof createApp>;
+  let alice: { userId: string; cookie: string };
+
+  beforeAll(async () => {
+    prisma = await getTestPrisma();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 } });
+    alice = await sessionCookieFor(prisma, "alice@example.com");
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  // Links are created through the real endpoint.
+  async function createLink(body: { url: string; alias?: string }) {
+    const res = await request(app).post("/api/links").set("Origin", APP_ORIGIN).set("Cookie", alice.cookie).send(body);
+    expect(res.status).toBe(201);
+    return res.body as { id: string; code: string };
+  }
+
+  it("redirects a random code with 302 to the exact destination", async () => {
+    const link = await createLink({ url: "https://example.com/landing/page?ref=snap&x=1" });
+
+    const res = await request(app).get(`/${link.code}`);
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/landing/page?ref=snap&x=1");
+  });
+
+  it("resolves an alias requested in any letter case", async () => {
+    await createLink({ url: "https://example.com/sale", alias: "spring-sale" });
+
+    const res = await request(app).get("/Spring-Sale");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/sale");
+  });
+
+  it("returns 404 Short link not found for a valid code with no link", async () => {
+    const res = await request(app).get("/abc1234");
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual(NOT_FOUND);
+  });
+
+  // Creation refuses reserved aliases; this row bypasses that on purpose.
+  it("a link row with code api, inserted directly, shadows neither /api/health nor /api", async () => {
+    await prisma.link.create({ data: { userId: alice.userId, shortCode: "api", originalUrl: "https://evil.example/" } });
+
+    const health = await request(app).get("/api/health");
+    expect(health.status).toBe(200);
+    expect(health.body).toEqual({ status: "ok" });
+
+    const bare = await request(app).get("/api");
+    expect(bare.status).toBe(404);
+    expect(bare.body).toEqual({ error: "Route not found: GET /api" });
+  });
+
+  it("leaves multi-segment paths to the app's 404 handler", async () => {
+    const res = await request(app).get("/no/such/path");
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "Route not found: GET /no/such/path" });
+  });
+
+  it("follows a PATCH on the next visit, and 404s after DELETE", async () => {
+    const link = await createLink({ url: "https://example.com/old" });
+    expect((await request(app).get(`/${link.code}`)).headers.location).toBe("https://example.com/old");
+
+    const patched = await request(app)
+      .patch(`/api/links/${link.id}`)
+      .set("Origin", APP_ORIGIN)
+      .set("Cookie", alice.cookie)
+      .send({ url: "https://example.com/new" });
+    expect(patched.status).toBe(200);
+
+    const afterPatch = await request(app).get(`/${link.code}`);
+    expect(afterPatch.status).toBe(302);
+    expect(afterPatch.headers.location).toBe("https://example.com/new");
+
+    const deleted = await request(app).delete(`/api/links/${link.id}`).set("Origin", APP_ORIGIN).set("Cookie", alice.cookie);
+    expect(deleted.status).toBe(204);
+
+    const afterDelete = await request(app).get(`/${link.code}`);
+    expect(afterDelete.status).toBe(404);
+    expect(afterDelete.body).toEqual(NOT_FOUND);
+  });
+
+  // Express routes HEAD to GET handlers.
+  it("answers HEAD with 302 and the same Location", async () => {
+    const link = await createLink({ url: "https://example.com/head" });
+
+    const res = await request(app).head(`/${link.code}`);
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/head");
+  });
+
+  it("gives a reserved word such as /dashboard the app's 404", async () => {
+    const res = await request(app).get("/dashboard");
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "Route not found: GET /dashboard" });
+  });
+});
