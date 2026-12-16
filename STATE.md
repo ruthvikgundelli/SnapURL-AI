@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-16 · Branch: `develop`, Milestone 3 T1 on top of `97f1848` · 28 commits ahead of `origin/develop` once T1 is committed (not pushed)
+Last updated: 2026-12-16 · Branch: `develop` (not pushed)
 
 ## Milestones
 | # | Milestone | Status |
@@ -8,7 +8,7 @@ Last updated: 2026-12-16 · Branch: `develop`, Milestone 3 T1 on top of `97f1848
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1 of T1–T17 |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T2 of T1–T17 done |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -85,7 +85,18 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - typecheck ✅, build ✅, unit 258/258 ✅, integration 41/41 ✅, `git diff --check` clean
   - live checks against the built server: `/api/health` 200, `/api/health/db` 200, `/api/auth/me` 401, `/api/nope` and `/abc1234` JSON 404, logout with a foreign Origin 403 and with `APP_ORIGIN` 204
   - an old-vs-new comparison on 18 requests gave identical responses except `OPTIONS /api/health` and `/api/health/db`, which now return `200 Allow: GET, HEAD` (Express Router's automatic OPTIONS) instead of 404. `/api/auth/*` already behaved this way before T1. No CORS headers are sent.
-- Next: T2 (short codes and alias validation), after approval.
+- **T2** "feat(links): add short code generation and alias validation": complete
+  - `src/links/short-code.ts`:
+    - `SHORT_CODE_PATTERN`: 3–32 lowercase letters, digits and hyphens, with no hyphen at either end
+    - `generateShortCode()`: 7 base36 characters from `crypto.randomInt`, generated again when the result is a reserved word
+    - `aliasSchema` (Zod): trims, lowercases, checks the pattern, rejects reserved words, never echoes the input
+    - `isLookupableCode()`: lets the redirect (T8) answer 404 without a lookup
+  - It reuses `RESERVED_SEGMENTS`; there is no second list of reserved words.
+- T2 verification (reported by Claude, run locally):
+  - 14 new unit tests, written first; they failed before the module existed
+  - unit 272/272 ✅, typecheck ✅, `git diff --check` clean
+  - removing each reserved-word rule, or the lowercasing, makes a test fail
+- Next: T3 (migration: link expiry column, owner list index, `created_at` precision), pending approval.
 
 ## Deferred (with when)
 - Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 T11 (bounded graceful shutdown)
