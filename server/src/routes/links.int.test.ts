@@ -16,6 +16,14 @@ const AUTH: AuthConfig = {
 };
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+// A user with a valid session cookie, created directly rather than through
+// /api/auth/register, which is already tested and runs a slow password hash.
+async function sessionCookieFor(prisma: PrismaClient, email: string): Promise<{ userId: string; cookie: string }> {
+  const user = await prisma.user.create({ data: { email, passwordHash: "not-a-real-hash" } });
+  const token = await signSessionToken(AUTH, { userId: user.id, tokenVersion: 0 });
+  return { userId: user.id, cookie: `${SESSION_COOKIE_NAME}=${token}` };
+}
+
 describe("POST /api/links (real snapurl_test database)", () => {
   let prisma: PrismaClient;
   let app: ReturnType<typeof createApp>;
@@ -26,14 +34,12 @@ describe("POST /api/links (real snapurl_test database)", () => {
     prisma = await getTestPrisma();
   });
 
-  // A user with a valid session cookie, created directly rather than through
-  // /api/auth/register, which is already tested and runs a slow password hash.
+  // A limit high enough that these tests never reach it; the limit itself is
+  // tested in the block below.
   beforeEach(async () => {
     await resetDatabase(prisma);
-    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL } });
-    const user = await prisma.user.create({ data: { email: "alice@example.com", passwordHash: "not-a-real-hash" } });
-    userId = user.id;
-    cookie = `${SESSION_COOKIE_NAME}=${await signSessionToken(AUTH, { userId, tokenVersion: 0 })}`;
+    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 } });
+    ({ userId, cookie } = await sessionCookieFor(prisma, "alice@example.com"));
   });
 
   afterAll(async () => {
@@ -128,5 +134,95 @@ describe("POST /api/links (real snapurl_test database)", () => {
 
     expect(res.status).toBe(403);
     expect(await prisma.link.count()).toBe(0);
+  });
+});
+
+describe("POST /api/links rate limit (limit 2 through deps)", () => {
+  const LINKS = { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 2 };
+  const TOO_MANY = { error: "Too many requests, please try again later" };
+  let prisma: PrismaClient;
+  let app: ReturnType<typeof createApp>;
+  let cookie: string;
+
+  beforeAll(async () => {
+    prisma = await getTestPrisma();
+  });
+
+  // A new app per test, so every test starts with empty rate-limit counts.
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    app = createApp({ prisma, auth: AUTH, links: LINKS });
+    ({ cookie } = await sessionCookieFor(prisma, "alice@example.com"));
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  const create = (
+    body: unknown = { url: "https://example.com/" },
+    options: { app?: ReturnType<typeof createApp>; cookie?: string | null } = {},
+  ) => {
+    const req = request(options.app ?? app)
+      .post("/api/links")
+      .set("Origin", APP_ORIGIN);
+    const sessionCookie = options.cookie === undefined ? cookie : options.cookie;
+    return (sessionCookie === null ? req : req.set("Cookie", sessionCookie)).send(body as object);
+  };
+
+  // Two creates are allowed; the third must be refused.
+  async function useUpLimit(options: { app?: ReturnType<typeof createApp>; cookie?: string } = {}) {
+    expect((await create(undefined, options)).status).toBe(201);
+    expect((await create(undefined, options)).status).toBe(201);
+    const refused = await create(undefined, options);
+    expect(refused.status).toBe(429);
+    return refused;
+  }
+
+  it("refuses the 3rd create in a minute with 429 and Retry-After, and stores nothing more", async () => {
+    const refused = await useUpLimit();
+
+    expect(refused.body).toEqual(TOO_MANY);
+    const retryAfter = Number(refused.headers["retry-after"]);
+    expect(Number.isInteger(retryAfter)).toBe(true);
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+    expect(await prisma.link.count()).toBe(2);
+  });
+
+  it("counts per user: a second user is unaffected", async () => {
+    await useUpLimit();
+    const bob = await sessionCookieFor(prisma, "bob@example.com");
+
+    const res = await create(undefined, { cookie: bob.cookie });
+
+    expect(res.status).toBe(201);
+  });
+
+  // Counts live in the app's memory, so a restart (a new app) starts a new window.
+  it("starts with fresh counts in a new app", async () => {
+    await useUpLimit();
+    const restarted = createApp({ prisma, auth: AUTH, links: LINKS });
+
+    expect((await create(undefined, { app: restarted })).status).toBe(201);
+  });
+
+  it("counts requests before validating the body", async () => {
+    expect((await create({ url: "javascript:steal()" })).status).toBe(400);
+    expect((await create({})).status).toBe(400);
+
+    const res = await create();
+
+    expect(res.status).toBe(429);
+    expect(await prisma.link.count()).toBe(0);
+  });
+
+  it("checks the session first: requests without one get 401 and are not counted", async () => {
+    for (let i = 0; i < 3; i++) {
+      const res = await create(undefined, { cookie: null });
+      expect(res.status).toBe(401);
+    }
+
+    expect((await create()).status).toBe(201);
   });
 });

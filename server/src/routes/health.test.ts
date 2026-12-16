@@ -11,7 +11,7 @@ const TEST_AUTH = {
 };
 
 // Link settings for createApp; these tests never create links.
-const TEST_LINKS = { publicBaseUrl: "http://localhost:5050" };
+const TEST_LINKS = { publicBaseUrl: "http://localhost:5050", createLimitPerMinute: 30 };
 
 const SECRET = "S3cretPw";
 

@@ -27,6 +27,7 @@ describe("parseEnv", () => {
       JWT_SECRET: TEST_JWT_SECRET,
       APP_ORIGIN: "http://localhost:5173",
       PUBLIC_BASE_URL: "http://localhost:5050",
+      LINK_CREATE_LIMIT_PER_MINUTE: 30,
     });
   });
 
@@ -212,6 +213,23 @@ describe("parseEnv: PUBLIC_BASE_URL", () => {
     const error = expectInvalid({ ...APP_ENV, PUBLIC_BASE_URL: value });
     expect(issueFor(error, "PUBLIC_BASE_URL")).toBeDefined();
     expect(error.message).not.toContain(value);
+  });
+});
+
+// Link creations allowed per user per minute (Milestone 3, M7).
+describe("parseEnv: LINK_CREATE_LIMIT_PER_MINUTE", () => {
+  it("defaults to 30, including when empty", () => {
+    expect(parseEnv(APP_ENV).LINK_CREATE_LIMIT_PER_MINUTE).toBe(30);
+    expect(parseEnv({ ...APP_ENV, LINK_CREATE_LIMIT_PER_MINUTE: "" }).LINK_CREATE_LIMIT_PER_MINUTE).toBe(30);
+  });
+
+  it("parses a positive integer", () => {
+    expect(parseEnv({ ...APP_ENV, LINK_CREATE_LIMIT_PER_MINUTE: "10" }).LINK_CREATE_LIMIT_PER_MINUTE).toBe(10);
+  });
+
+  it.each(["0", "-1", "1.5", "abc"])("rejects LINK_CREATE_LIMIT_PER_MINUTE=%s (must be a positive integer)", (value) => {
+    const error = expectInvalid({ ...APP_ENV, LINK_CREATE_LIMIT_PER_MINUTE: value });
+    expect(error.issues.some((issue) => issue.startsWith("LINK_CREATE_LIMIT_PER_MINUTE:"))).toBe(true);
   });
 });
 

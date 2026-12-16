@@ -46,7 +46,7 @@ function main(): void {
     appOrigin: env.APP_ORIGIN,
     secureCookie: env.NODE_ENV === "production",
   };
-  const links = { publicBaseUrl: env.PUBLIC_BASE_URL };
+  const links = { publicBaseUrl: env.PUBLIC_BASE_URL, createLimitPerMinute: env.LINK_CREATE_LIMIT_PER_MINUTE };
   const server = createApp({ prisma, auth, links }).listen(env.PORT);
 
   server.once("listening", () => {

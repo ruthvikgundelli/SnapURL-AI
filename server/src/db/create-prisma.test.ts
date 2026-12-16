@@ -11,7 +11,7 @@ const TEST_AUTH = {
 };
 
 // Link settings for createApp; these tests never create links.
-const TEST_LINKS = { publicBaseUrl: "http://localhost:5050" };
+const TEST_LINKS = { publicBaseUrl: "http://localhost:5050", createLimitPerMinute: 30 };
 
 // Nothing listens on loopback port 1, so connecting fails at once (ECONNREFUSED).
 // These tests use the real Prisma client and pg driver but no database.

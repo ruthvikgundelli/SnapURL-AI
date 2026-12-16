@@ -12,7 +12,7 @@ const TEST_AUTH = {
 };
 
 // Link settings for createApp; these tests never create links.
-const TEST_LINKS = { publicBaseUrl: "http://localhost:5050" };
+const TEST_LINKS = { publicBaseUrl: "http://localhost:5050", createLimitPerMinute: 30 };
 
 describe("GET /api/health/db against the real test database", () => {
   let prisma: PrismaClient;

@@ -13,6 +13,7 @@ const PORT_RULE = "must be an integer between 1 and 65535";
 const JWT_SECRET_MIN_LENGTH = 43; // 256 bits as base64url (D5)
 const DEFAULT_APP_ORIGIN = "http://localhost:5173"; // the Vite dev server (D9)
 const DEFAULT_PUBLIC_BASE_URL = "http://localhost:5050"; // this server in development (Milestone 3, D2)
+const POSITIVE_INTEGER_RULE = "must be a positive whole number";
 const BARE_ORIGIN_RULE = "must be a bare http(s) origin such as https://example.com (no path, query or credentials)";
 
 function isPostgresUrl(value: string): boolean {
@@ -98,6 +99,15 @@ const envSchema = databaseEnvSchema
     APP_ORIGIN: bareHttpOrigin(),
     // The public origin short links are served from, e.g. "https://snap.example".
     PUBLIC_BASE_URL: bareHttpOrigin(),
+    // Link creations allowed per user per minute (Milestone 3, M7).
+    LINK_CREATE_LIMIT_PER_MINUTE: z.preprocess(
+      emptyToUndefined,
+      z.coerce
+        .number({ error: POSITIVE_INTEGER_RULE })
+        .int({ error: POSITIVE_INTEGER_RULE })
+        .min(1, { error: POSITIVE_INTEGER_RULE })
+        .default(30),
+    ),
   })
   // Both origins depend on NODE_ENV: required in production, a local default elsewhere.
   .superRefine((env, ctx) => {

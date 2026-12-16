@@ -19,10 +19,12 @@ export interface AuthConfig extends SessionTokenConfig, CookieConfig {
   appOrigin: string;
 }
 
-// Link settings, built by index.ts from the validated environment: the public
-// origin short links are served from, e.g. "https://snap.example".
+// Link settings, built by index.ts from the validated environment.
 export interface LinkConfig {
+  // The public origin short links are served from, e.g. "https://snap.example".
   publicBaseUrl: string;
+  // Link creations allowed per user per minute.
+  createLimitPerMinute: number;
 }
 
 // Everything the app needs from outside. index.ts passes the real objects;
