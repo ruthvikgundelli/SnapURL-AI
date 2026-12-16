@@ -8,7 +8,7 @@ Last updated: 2026-12-16 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T7 of T1–T17 done; T8 next |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T8 of T1–T17 done; T9 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -228,10 +228,29 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - the test link was deleted in the check
 - T7 commit: made by the developer. Claude confirmed with Git that `866d610` has parent `4938c70`, contains the same 5 files (336 insertions, 4 deletions), and is byte-identical to the verified working tree. No independent review agent was run for T7.
 - Git status after T7: `develop` at `866d610`, 41 commits ahead of `origin/develop`, not pushed. The working tree contains this uncommitted `STATE.md` update and the pre-existing off-limits changes.
-- Remaining tasks after T7, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks at T7 completion (historical record; superseded by the post-T8 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T8 redirect, T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T8** (redirect `GET /:code`, no click recording yet), not started; waits for approval.
+- **T8** "feat(redirect): redirect short codes to their destination" (`08743fbf1acba4c85050f30d60854da65c74e955`): implemented, verified and committed
+  - New `src/routes/redirect.ts`: `createRedirectRouter(deps)` with one public `GET /:code` (no session, no CSRF check, not rate-limited). `app.ts` mounts it without a path, after the `/api` router and before `notFoundHandler`; the source-scan test that forbids literal top-level paths still passes.
+  - Flow: lowercase the code → `isLookupableCode` (reused from `short-code.ts`) → `prisma.link.findUnique({ where: { shortCode }, select: { originalUrl: true } })` → 302 to `originalUrl`, or 404 `{ error: "Short link not found" }` when no link has the code
+  - A reserved word or malformed code calls `next()` without a database query, so the existing `notFoundHandler` answers 404 `Route not found: GET /<path>` (developer decision during T8 planning). `/api/...` and multi-segment paths never reach the handler.
+  - Every visit reads PostgreSQL (no cache), so a PATCH or DELETE applies on the next visit. 302 rather than 301; no `Cache-Control` header added. Express routes HEAD to the GET handler (302). `res.redirect` percent-encodes characters not allowed in a header (non-ASCII URLs come out encoded; same address).
+  - No click recording (T12), cache, rate limit, middleware, dependency, schema change or migration.
+  - After code review, the `app.ts` mount-order comment was reworded: "Every mount with a top-level path goes through registry.mount. The redirect router is mounted without a path and claims no top-level segment."
+- T8 verification, **reported by Claude**:
+  - tests written first and reviewed red: `redirect.test.ts` 3 failed / 6 passed; `redirect.int.test.ts` 5 failed / 3 passed. The passing tests were guards for existing behaviour (reserved and invalid codes, `/api/health` not shadowed by a row coded `api`, multi-segment paths, `/dashboard`, no query while building the app).
+  - after implementation: focused redirect tests 9/9 unit and 8/8 integration; typecheck ✅, unit 380/380 ✅ (22 files), integration 100/100 ✅ (7 files), build ✅, `git diff --check` clean
+  - the comment-only rewording came after that full run; for it, only `src/app.test.ts` (16/16, includes the source-scan test) and `git diff --check` were re-run
+- T8 live check on `snapurl_dev`, **reported by Claude** (built server on port 5050; same script pattern as T7's fixed script):
+  - throwaway account `t8-live-check@example.com`, one link to `https://example.com/t8` (code `4mj2pya`)
+  - all 5 checks passed: `GET /4mj2pya` 302 to `https://example.com/t8`; `GET /4MJ2PYA` 302; `HEAD /4mj2pya` 302 with the same `Location`; unknown `GET /t8-no-such-link` 404 `Short link not found`; `GET /dashboard` 404 `Route not found: GET /dashboard`
+  - cleanup: the test link was deleted (204, then the code gave 404); the account remains with no links; the server was stopped (port 5050 free) and `server/dist/` removed
+- T8 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `08743fb` has parent `66b618e`, contains exactly the 4 approved files (243 insertions, 2 deletions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T8.
+- Remaining tasks after T8, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T9** (UUIDv7 helper), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -246,7 +265,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - scrypt memory: about 128 MiB per hash, at most 2 at once (Task 2 benchmark: peak RSS +257 MiB at concurrency 2); measure and tune concurrency for the container at Milestone 7
 - Prod `postinstall` needs `prisma` devDependency; Vite proxy port hard-coded; POSIX-only scripts: Milestone 7
 - Rate limiting behind Railway's proxy: configure Express `trust proxy` correctly, otherwise every request appears to come from the proxy and all users share one address limit: Milestone 7
-- README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` (with its 429) and `GET /api/links` (with its query parameters and cursor) and `GET`/`PATCH`/`DELETE /api/links/:id` (with alias reuse after delete): Milestone 3 T13 (docs closure)
+- README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` (with its 429) and `GET /api/links` (with its query parameters and cursor) and `GET`/`PATCH`/`DELETE /api/links/:id` (with alias reuse after delete), and the public `GET /:code` redirect (302, its 404 body, reserved paths falling through): Milestone 3 T13 (docs closure)
 - Rate-limit counts are per process (reset on restart, not shared): evaluate a shared store if more than one server instance is deployed: Milestone 7
 - Deployment topology and the session cookie (Revision 3's D16): different origins are not necessarily different sites, but the default Vercel (`*.vercel.app`) and Railway (`*.up.railway.app`) domains are separate sites, so calls from the client to the API would be cross-site and the `SameSite=Lax` session cookie would not be sent. `APP_ORIGIN` must also be the client's origin. Plan same-site serving (for example the client and API on subdomains of one custom domain, or the API behind the client's domain), or else revisit the cookie and CSRF settings: Milestone 7
 
@@ -256,6 +275,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - `snapurl_dev` also has the T5 live-check account `t5-live-check@example.com` and its 30 links; keep them for now (developer decision, not to be deleted)
 - `snapurl_dev` also has the T6 EXPLAIN account `t6-explain@example.com` (cannot log in) and its 1,000 links; keep them for now (not to be deleted without approval)
 - `snapurl_dev` also has the T7 live-check accounts: `t7-live-check@example.com` with 1 link (code `qkjihb2`, from the invalid first attempt) and `t7-live-check-2@example.com` with no links; neither password was kept; keep them for now (not to be deleted without approval)
+- `snapurl_dev` also has the T8 live-check account `t8-live-check@example.com` with no links (its test link was deleted); the password was not kept; keep it for now (not to be deleted without approval)
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
