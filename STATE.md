@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-16 · Branch: `develop` @ `3f0be22` · 26 commits ahead of `origin/develop` (not pushed)
+Last updated: 2026-12-16 · Branch: `develop`, Milestone 3 T1 on top of `97f1848` · 28 commits ahead of `origin/develop` once T1 is committed (not pushed)
 
 ## Milestones
 | # | Milestone | Status |
@@ -8,7 +8,8 @@ Last updated: 2026-12-16 · Branch: `develop` @ `3f0be22` · 26 commits ahead of
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3–7 | Links, analytics, AI, profiles, deployment | Planned |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1 of T1–T17 |
+| 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
 
@@ -68,15 +69,31 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - Secret scan of added lines in `git log -p origin/develop..HEAD` (26 commits): no real secrets; every match classified (lockfile hashes, SVG data, code references, named test placeholders); no values printed.
   - Independent read-only review agent (security and correctness of the Milestone 2 server changes): no actionable findings.
   - Not re-run, already verified in Tasks 5 and 6: the direct curl checks (wrong password vs unknown email, garbage-cookie logout, 403s, 429 with `Retry-After`, 400/413).
-- Next: Milestone 3 (links). Its plan is frozen (see Deferred); not started.
+- Next: Milestone 3 (see below).
+
+## Milestone 3 progress
+- **Re-planned on 2026-12-16.** The frozen 2026-12-15 plan is superseded.
+  - Source of truth: `docs/MILESTONE-3-REQUIREMENTS.md` (approved, with amendments D1 and D8).
+  - Task plan: `MILESTONE-3-PLAN.md` (revision 2, approved; decisions D1–D8 settled).
+- Scope: MUST tasks T1–T13 come before SHOULD tasks T14–T16. The redirect cache is conditional on the benchmark (T17).
+- **T1** "refactor(routes): mount the API through a reserved-path route registry":
+  - `src/routes/reserved-paths.ts`: `API_PREFIX` and `RESERVED_SEGMENTS`
+  - `src/routes/route-registry.ts`: only reserved segments can be mounted, each at most once; a mistake throws when `createApp` runs
+  - `src/routes/api-router.ts`: one `/api` router with the CSRF guard first, then health, health/db and auth
+  - `app.ts` mounts it once through the registry; a source-scan test forbids literal top-level paths in `app.ts`
+- T1 verification (reported by Claude, run locally before the T1 commit):
+  - typecheck ✅, build ✅, unit 258/258 ✅, integration 41/41 ✅, `git diff --check` clean
+  - live checks against the built server: `/api/health` 200, `/api/health/db` 200, `/api/auth/me` 401, `/api/nope` and `/abc1234` JSON 404, logout with a foreign Origin 403 and with `APP_ORIGIN` 204
+  - an old-vs-new comparison on 18 requests gave identical responses except `OPTIONS /api/health` and `/api/health/db`, which now return `200 Allow: GET, HEAD` (Express Router's automatic OPTIONS) instead of 404. `/api/auth/*` already behaved this way before T1. No CORS headers are sent.
+- Next: T2 (short codes and alias validation), after approval.
 
 ## Deferred (with when)
-- Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 step 10 bounded drain
+- Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 T11 (bounded graceful shutdown)
 - ~~README: server lets shell DATABASE_URL win, Prisma CLI doesn't~~: done (README "Shell variables and the server" note, Milestone 2 closure)
 - IP-column test regex too broad (`schema.int.test.ts:141`): next change to `clicks`
 - Unfailable NODE_ENV check in `test/global-setup.ts`; `.env.test`-only name match in `prisma-env.ts`: later test cleanup
 - Prisma CLI can't use a process-env DATABASE_URL (Railway): before deployment, Milestone 7
-- Milestone 3 plan (frozen, `~/.claude/plans/stay-in-plan-mode-woolly-fog-of-ac99d3e6-6036-44fc-83ff-f831f3cb5a18.md`): carry /api/health/db into createApiRouter; "only route" wording stale
+- ~~Milestone 3 plan (frozen): carry /api/health/db into createApiRouter; "only route" wording stale~~: done in Milestone 3 T1 (`/api/health/db` is served by `createApiRouter`). The frozen plan is superseded by `docs/MILESTONE-3-REQUIREMENTS.md`
 - `describeError` allowlist: checked in Task 5; the auth routes turn expected errors into 409/401/503 themselves, so no change was needed. Revisit if a new error type reaches `errorHandler`
 - Raising scrypt minimum cost later rejects older hashes: needs a rehash-on-login plan
 - scrypt memory: about 128 MiB per hash, at most 2 at once (Task 2 benchmark: peak RSS +257 MiB at concurrency 2); measure and tune concurrency for the container at Milestone 7

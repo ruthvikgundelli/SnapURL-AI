@@ -8,9 +8,9 @@ import type { CookieConfig } from "./auth/cookies.js";
 import type { SessionTokenConfig } from "./auth/tokens.js";
 import { describeError } from "./errors/describe-error.js";
 import type { PrismaClient } from "./generated/prisma/client.js";
-import { createAuthRouter } from "./routes/auth.js";
-import { createDatabaseHealthHandler, healthHandler } from "./routes/health.js";
-import { createCsrfGuard } from "./security/csrf-guard.js";
+import { createApiRouter } from "./routes/api-router.js";
+import { API_PREFIX } from "./routes/reserved-paths.js";
+import { createRouteRegistry, type RouteRegistry } from "./routes/route-registry.js";
 
 // Session settings, built by index.ts from the validated environment:
 // key (JWT_SECRET bytes) and optional now() for tokens, secureCookie for the
@@ -24,6 +24,8 @@ export interface AuthConfig extends SessionTokenConfig, CookieConfig {
 export interface AppDeps {
   prisma: PrismaClient;
   auth: AuthConfig;
+  // Tests may inject a registry to inspect what was mounted.
+  routeRegistry?: RouteRegistry;
 }
 
 // Builds the Express application without starting a server.
@@ -31,19 +33,18 @@ export interface AppDeps {
 // Building the app never queries the database.
 export function createApp(deps: AppDeps): Express {
   const app = express();
+  const registry = deps.routeRegistry ?? createRouteRegistry();
 
   // Parse JSON request bodies (limit protects against oversized payloads).
   app.use(express.json({ limit: "100kb" }));
 
-  // CSRF: every POST/PUT/PATCH/DELETE under /api must come from APP_ORIGIN.
-  app.use("/api", createCsrfGuard(deps.auth.appOrigin));
-
-  // Liveness check: lets us (and later the hosting platform) confirm the API is up.
-  app.get("/api/health", healthHandler);
-  // Database check: 200 when PostgreSQL answers, 503 when it does not.
-  app.get("/api/health/db", createDatabaseHealthHandler(deps));
-
-  app.use("/api/auth", createAuthRouter(deps));
+  // Mounting order is fixed:
+  // 1. express.json (above)
+  // 2. the single parent API router, the only mount at /api
+  // 3. (Milestone 3) the redirect route GET /:code
+  // 4. notFoundHandler, then errorHandler
+  // Every top-level path goes through registry.mount, never a literal app.use path.
+  registry.mount(app, API_PREFIX, createApiRouter(deps));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

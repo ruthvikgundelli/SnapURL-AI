@@ -1,8 +1,11 @@
 import express from "express";
+import { readFileSync } from "node:fs";
 import request from "supertest";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { createApp, errorHandler } from "./app.js";
 import type { PrismaClient } from "./generated/prisma/client.js";
+import { API_PREFIX, RESERVED_SEGMENTS } from "./routes/reserved-paths.js";
+import { createRouteRegistry } from "./routes/route-registry.js";
 
 // The app needs auth settings; these routes never use them. A fixed, obviously fake key.
 const TEST_AUTH = {
@@ -68,6 +71,53 @@ describe("SnapURL-AI API", () => {
 
     expect(res.status).toBe(413);
     expect(res.body).toEqual({ error: "Payload Too Large" });
+  });
+});
+
+describe("top-level routes", () => {
+  const fakePrisma = { $queryRaw: vi.fn() } as unknown as PrismaClient;
+
+  // Every top-level path the app claims is reserved, so no short code or alias
+  // can be created at it, and no short link can hide one of these routes.
+  it("mounts only reserved segments, with /api exactly once", () => {
+    const registry = createRouteRegistry();
+    createApp({ prisma: fakePrisma, auth: TEST_AUTH, routeRegistry: registry });
+
+    const mounted = registry.mountedSegments();
+    expect(mounted.filter((segment) => segment === API_PREFIX)).toHaveLength(1);
+    for (const segment of mounted) expect(RESERVED_SEGMENTS.has(segment), segment).toBe(true);
+  });
+
+  it("throws at startup if something else is already mounted at /api", () => {
+    const registry = createRouteRegistry();
+    registry.mount(express(), API_PREFIX, (_req, _res, next) => next());
+
+    expect(() => createApp({ prisma: fakePrisma, auth: TEST_AUTH, routeRegistry: registry })).toThrow(
+      '"/api" mounted twice',
+    );
+  });
+
+  it("serves the API subrouters under /api (auth answers 401, not a 404)", async () => {
+    const res = await request(createApp({ prisma: fakePrisma, auth: TEST_AUTH })).get("/api/auth/me");
+
+    expect(res.status).toBe(401);
+  });
+
+  it("still applies the CSRF guard to every unsafe /api request", async () => {
+    const app = createApp({ prisma: fakePrisma, auth: TEST_AUTH });
+
+    for (const path of ["/api/auth/logout", "/api/not-a-route"]) {
+      const res = await request(app).post(path).set("Origin", "https://evil.example");
+      expect(res.status, path).toBe(403);
+    }
+  });
+
+  // A convention check on the source, independent of Express internals: a
+  // literal top-level path in app.ts would bypass the registry.
+  it("app.ts mounts no literal top-level path outside the registry", () => {
+    const source = readFileSync(new URL("./app.ts", import.meta.url), "utf8");
+
+    expect(source).not.toMatch(/app\.(use|all|get|post|put|patch|delete|head|options|route)\(\s*["'`]\//);
   });
 });
 

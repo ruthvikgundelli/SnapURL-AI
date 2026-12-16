@@ -11,7 +11,7 @@ import { createRateLimiter, sendTooManyRequests } from "../security/rate-limiter
 const MINUTE_MS = 60 * 1000;
 
 // /api/auth routes: HTTP only (validation, cookies, status codes). The work
-// happens in auth-service.ts. The CSRF guard in app.ts already checked Origin
+// happens in auth-service.ts. The CSRF guard in api-router.ts already checked Origin
 // for every POST.
 export function createAuthRouter(deps: AppDeps): Router {
   const router = Router();

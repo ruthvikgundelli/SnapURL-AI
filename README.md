@@ -34,12 +34,12 @@ SnapURL-AI/
 │   │   ├── schema.prisma   Data model: users, links, clicks
 │   │   └── migrations/     SQL migrations, committed to Git
 │   ├── src/
-│   │   ├── app.ts          Builds the Express app (CSRF guard, routes, 404 and error handling)
+│   │   ├── app.ts          Builds the Express app (mounts /api once, 404 and error handling)
 │   │   ├── index.ts        Validates the environment, starts the server, shuts down cleanly
 │   │   ├── auth/           Passwords, session tokens and cookies, request schemas, auth service, requireAuth
 │   │   ├── config/         Zod environment validation and env-file selection for Prisma
 │   │   ├── db/             Prisma client factory
-│   │   ├── routes/         Health check and /api/auth handlers
+│   │   ├── routes/         API router (CSRF guard, health, /api/auth), reserved paths, route registry
 │   │   ├── security/       CSRF (Origin) guard
 │   │   └── generated/      Generated Prisma client (not committed; rebuilt on npm install)
 │   ├── test/               Test-database safety helpers and integration test setup
