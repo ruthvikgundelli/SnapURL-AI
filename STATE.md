@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-16 · Branch: `develop` (not pushed)
+Last updated: 2026-12-17 · Branch: `develop` (not pushed)
 
 ## Milestones
 | # | Milestone | Status |
@@ -8,7 +8,7 @@ Last updated: 2026-12-16 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T8 of T1–T17 done; T9 next |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T9 of T1–T17 done; T10 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -247,10 +247,26 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - all 5 checks passed: `GET /4mj2pya` 302 to `https://example.com/t8`; `GET /4MJ2PYA` 302; `HEAD /4mj2pya` 302 with the same `Location`; unknown `GET /t8-no-such-link` 404 `Short link not found`; `GET /dashboard` 404 `Route not found: GET /dashboard`
   - cleanup: the test link was deleted (204, then the code gave 404); the account remains with no links; the server was stopped (port 5050 free) and `server/dist/` removed
 - T8 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `08743fb` has parent `66b618e`, contains exactly the 4 approved files (243 insertions, 2 deletions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T8.
-- Remaining tasks after T8, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks at T8 completion (historical record; superseded by the post-T9 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T9** (UUIDv7 helper), not started; waits for approval.
+- **T9** "feat(lib): add an RFC 9562 UUIDv7 generator" (`644f6df4c11f815eeeb3a362571c1f2a76aa722c`): implemented, verified and committed
+  - New `src/lib/uuidv7.ts` (new `src/lib/` folder): `uuidv7(now = Date.now, random = randomBytes)`, a pure helper with no state, I/O or environment variables. Not used yet: T10's click buffer will take it as `newId`, so a click has its id when it enters the buffer and a retried insert reuses it (Prisma's `uuid(7)` default runs only at insert time).
+  - RFC 9562 §5.7 layout: bytes 0–5 the 48-bit big-endian millisecond timestamp; bytes 6–15 from `random(10)`, with version nibble 7 and variant bits `10` forced (74 random bits); lowercase 8-4-4-4-12 hex.
+  - No monotonic counter (stated in a comment): ids from different milliseconds sort by time; ids within one millisecond are unique but not ordered.
+  - Guards: a timestamp that is not a safe integer in 0 to 2^48−1 throws `RangeError` (`Buffer.writeUIntBE` would otherwise silently write `1.5` as 1 and `NaN` as 0); a random source returning anything other than exactly 10 bytes throws `RangeError` (developer adjustment at plan review).
+  - Node 26's built-in `crypto.randomUUIDv7()` was not used: it takes no clock or random source, so it cannot meet the injectable signature or the fixed-clock tests.
+  - No dependency, schema change or migration; the generated `Click` create input already accepts `id?: string`.
+- T9 verification, **reported by Claude**:
+  - tests written first and reviewed red: `uuidv7.test.ts` failed to load (`Cannot find module './uuidv7.js'`), no tests ran
+  - `uuidv7.test.ts`, 19 cases with a fixed clock and fixed random bytes: format regex (real, all-ones and all-zero random bytes); version and variant on the raw bytes, other random bits kept; timestamp read back for 0, a fixed time, 2^47 and 2^48−1; different milliseconds sort by time whatever the random bytes; 10,000 ids in one millisecond unique (no ordering assertion); passes `z.uuid()`; defaults use the real clock; timestamps −1, 2^48, 1.5 and `NaN` rejected; random sources of 9 and 11 bytes rejected
+  - after implementation: focused 19/19; typecheck ✅, unit 399/399 ✅ (23 files), integration 100/100 ✅ (7 files), build ✅ (`dist/lib/uuidv7.js` present, test file not built; `server/dist/` removed afterwards), `git diff --check` clean
+- T9 live check: none, by plan. The helper is pure (no endpoint, no database effect), so the unit tests are its full verification.
+- T9 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `644f6df` has parent `4f952a3`, contains exactly the 2 approved files (122 insertions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T9.
+- Remaining tasks after T9, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T10** (click buffer, not wired into the redirect yet), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
