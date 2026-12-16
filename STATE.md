@@ -8,7 +8,7 @@ Last updated: 2026-12-16 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T6 of T1–T17 done; T7 next |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T7 of T1–T17 done; T8 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -202,10 +202,36 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - limitations: 1,000 links for one throwaway user only; warm local cache (all shared hits) on one machine; seeded timestamps were 1 minute apart, so there was no equal-timestamp benchmark data (that case is covered by the integration tests only)
 - T6 commit: made by the developer. Claude confirmed with Git that it contains the same 8 files (435 insertions, 7 deletions) and is byte-identical to the verified diff. No independent review agent was run for T6.
 - Git status after T6: `develop` at `e2e6821`, 39 commits ahead of `origin/develop`, not pushed. The working tree contains this uncommitted `STATE.md` update and the pre-existing off-limits changes.
-- Remaining tasks after T6, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks at T6 completion (historical record; superseded by the post-T7 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T7 get/update/delete by id, T8 redirect, T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T7** (`GET`, `PATCH`, `DELETE /api/links/:id`), not started; waits for approval.
+- **T7** "feat(links): view, update and delete own links" (`866d610700c512c4331ee6ec346642240e6c6eca`): implemented, verified and committed
+  - `GET`, `PATCH` and `DELETE /api/links/:id`, behind the existing `requireAuth` (401 without a session); PATCH and DELETE also pass the CSRF guard (403 for a foreign `Origin`); not rate-limited
+  - Ownership: every query matches both `id` and `req.user.id`. A malformed id, a missing link and another user's link all get the same 404 `{ error: "Link not found" }`, never 403, and the id is never echoed (D4).
+  - `link-schemas.ts`: `linkIdParam = z.uuid()`, checked before any query (PostgreSQL would reject a malformed uuid with an error); `updateLinkBody(publicBaseUrl)` uses the same URL rules as creation and `.strict()`, so `alias`, `code`, `expiresAt` and any other key give 400
+  - `link-service.ts`:
+    - `getLink`: `findFirst({ where: { id, userId } })`
+    - `updateLinkUrl`: `updateMany({ where: { id, userId }, data: { originalUrl } })`; count 0 → `null`, otherwise re-read. Only `originalUrl` is written, so the short code never changes.
+    - `deleteLink`: `deleteMany({ where: { id, userId } })`, returning `count === 1`
+  - `routes/links.ts`: GET 200 and PATCH 200 return the T4 link fields; a bad PATCH body gives 400 through `sendInvalidBody`; DELETE gives 204 with no body. Order of checks: CSRF → auth → id format (404) → body (400, PATCH only) → ownership query (404).
+  - DELETE is a hard delete: clicks are removed by the existing `ON DELETE CASCADE`, and the code or alias becomes free to reuse (documented consequence of M3).
+  - No schema change, no migration, no new dependency, no expiry support (S1).
+- T7 verification, **reported by Claude**:
+  - tests written first and reviewed red: `link-schemas.test.ts` 12 failed / 38 passed (`updateLinkBody`, `linkIdParam` not yet exported); `links.int.test.ts` 12 failed / 30 passed (the new 401 and 403 tests already passed through `requireAuth` and the CSRF guard)
+  - green-phase fix: the first `npm run typecheck` failed with 6 errors in `links.int.test.ts`, because three loops labelled assertions with `res.req.method`, which supertest's types don't declare. With approval, the labels became explicit `"GET"`, `"PATCH"`, `"DELETE"` tuples; no assertion or test case changed.
+  - final run on the working tree: typecheck ✅, unit 371/371 ✅ (21 files), integration 92/92 ✅ (6 files), build ✅, `git diff --check` clean
+  - integration tests cover: owner GET, PATCH (code, id and `createdAt` unchanged) and DELETE then 404; another user gets 404 for all three methods and the row is unchanged; malformed and missing ids give 404; PATCH with `alias`, `code`, a `javascript:` URL or SnapURL's own host gives 400 with the row unchanged; DELETE removes the link's clicks and leaves another link's; a deleted alias can be created again; 401 without a session; 403 for a foreign `Origin`
+- T7 live check on `snapurl_dev`, **reported by Claude** (built server on port 5050, stopped cleanly afterwards):
+  - first attempt (`t7-live-check@example.com`) was invalid: a script bug left the link id empty, so PATCH, DELETE and the later GETs hit `/api/links/` instead of the link; only the malformed-id 404 and the CSRF 403 were genuinely exercised. That account and its one untouched link remain.
+  - second attempt with a fixed script (id parsed with `jq` and checked to be a UUID, cookie-free helper for the unauthenticated call, stop at the first unexpected status) and the throwaway `t7-live-check-2@example.com`: all 8 checks passed
+    - register 201; create 201; GET 200; PATCH 200 (URL changed, code unchanged); PATCH with `alias` 400; DELETE 204; GET after delete 404 `Link not found`; GET with no Cookie header 401
+  - the test link was deleted in the check
+- T7 commit: made by the developer. Claude confirmed with Git that `866d610` has parent `4938c70`, contains the same 5 files (336 insertions, 4 deletions), and is byte-identical to the verified working tree. No independent review agent was run for T7.
+- Git status after T7: `develop` at `866d610`, 41 commits ahead of `origin/develop`, not pushed. The working tree contains this uncommitted `STATE.md` update and the pre-existing off-limits changes.
+- Remaining tasks after T7, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T8 redirect, T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T8** (redirect `GET /:code`, no click recording yet), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -220,7 +246,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - scrypt memory: about 128 MiB per hash, at most 2 at once (Task 2 benchmark: peak RSS +257 MiB at concurrency 2); measure and tune concurrency for the container at Milestone 7
 - Prod `postinstall` needs `prisma` devDependency; Vite proxy port hard-coded; POSIX-only scripts: Milestone 7
 - Rate limiting behind Railway's proxy: configure Express `trust proxy` correctly, otherwise every request appears to come from the proxy and all users share one address limit: Milestone 7
-- README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` (with its 429) and `GET /api/links` (with its query parameters and cursor): Milestone 3 T13 (docs closure)
+- README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` (with its 429) and `GET /api/links` (with its query parameters and cursor) and `GET`/`PATCH`/`DELETE /api/links/:id` (with alias reuse after delete): Milestone 3 T13 (docs closure)
 - Rate-limit counts are per process (reset on restart, not shared): evaluate a shared store if more than one server instance is deployed: Milestone 7
 - Deployment topology and the session cookie (Revision 3's D16): different origins are not necessarily different sites, but the default Vercel (`*.vercel.app`) and Railway (`*.up.railway.app`) domains are separate sites, so calls from the client to the API would be cross-site and the `SameSite=Lax` session cookie would not be sent. `APP_ORIGIN` must also be the client's origin. Plan same-site serving (for example the client and API on subdomains of one custom domain, or the API behind the client's domain), or else revisit the cookie and CSRF settings: Milestone 7
 
@@ -229,6 +255,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - `snapurl_dev` also has the T4 live-check account `t4-live-check@example.com` and its 2 links (codes `5hbpjmr` and `t4-live`); same option
 - `snapurl_dev` also has the T5 live-check account `t5-live-check@example.com` and its 30 links; keep them for now (developer decision, not to be deleted)
 - `snapurl_dev` also has the T6 EXPLAIN account `t6-explain@example.com` (cannot log in) and its 1,000 links; keep them for now (not to be deleted without approval)
+- `snapurl_dev` also has the T7 live-check accounts: `t7-live-check@example.com` with 1 link (code `qkjihb2`, from the invalid first attempt) and `t7-live-check-2@example.com` with no links; neither password was kept; keep them for now (not to be deleted without approval)
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
