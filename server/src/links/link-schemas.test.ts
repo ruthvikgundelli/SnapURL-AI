@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createLinkBody } from "./link-schemas.js";
+import { createLinkBody, listQuery } from "./link-schemas.js";
 
 const PUBLIC_BASE_URL = "https://snap.example";
 const body = createLinkBody(PUBLIC_BASE_URL);
@@ -108,5 +108,40 @@ describe("createLinkBody", () => {
     expect(result.map((issue) => issue.path).sort()).toEqual(["alias", "url"]);
     expect(JSON.stringify(result)).not.toContain("steal");
     expect(JSON.stringify(result)).not.toContain("Bad.Alias!");
+  });
+});
+
+// Query of GET /api/links. Values arrive as strings (or arrays, when repeated).
+describe("listQuery", () => {
+  const pathsOf = (input: unknown) => listQuery.safeParse(input).error?.issues.map((issue) => issue.path.join(".")) ?? [];
+
+  it("defaults limit to 20, including when empty, and has no cursor by default", () => {
+    expect(listQuery.parse({})).toEqual({ limit: 20 });
+    expect(listQuery.parse({ limit: "" })).toEqual({ limit: 20 });
+  });
+
+  it("accepts limits from 1 to 100 and a cursor string", () => {
+    expect(listQuery.parse({ limit: "1" }).limit).toBe(1);
+    expect(listQuery.parse({ limit: "100", cursor: "abc" })).toEqual({ limit: 100, cursor: "abc" });
+  });
+
+  it.each([
+    ["0", "0"],
+    ["101", "101"],
+    ["abc", "abc"],
+    ["1.5", "1.5"],
+    ["-1", "-1"],
+    ["a repeated limit", ["5", "6"]],
+  ])("rejects limit %s", (_label, limit) => {
+    expect(pathsOf({ limit })).toEqual(["limit"]);
+  });
+
+  it("rejects a repeated cursor", () => {
+    expect(pathsOf({ cursor: ["a", "b"] })).toEqual(["cursor"]);
+  });
+
+  // GET is safe to call with extra parameters, e.g. a cache buster.
+  it("ignores unknown parameters", () => {
+    expect(listQuery.parse({ limit: "5", _: "123" })).toEqual({ limit: 5 });
   });
 });

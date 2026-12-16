@@ -40,3 +40,23 @@ export function createLinkBody(publicBaseUrl: string) {
 }
 
 export type CreateLinkInput = z.infer<ReturnType<typeof createLinkBody>>;
+
+const LIMIT_RULE = "Limit must be a whole number from 1 to 100";
+
+// Query of GET /api/links. Express gives strings, or arrays when a parameter is
+// repeated (refused). An empty limit means the default. Unknown parameters are
+// ignored, as is usual for GET.
+export const listQuery = z.object({
+  limit: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.coerce
+      .number({ error: LIMIT_RULE })
+      .int({ error: LIMIT_RULE })
+      .min(1, { error: LIMIT_RULE })
+      .max(100, { error: LIMIT_RULE })
+      .default(20),
+  ),
+  cursor: z.string({ error: "Cursor must be a single string" }).optional(),
+});
+
+export type ListQuery = z.infer<typeof listQuery>;

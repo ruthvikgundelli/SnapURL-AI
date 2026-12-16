@@ -226,3 +226,187 @@ describe("POST /api/links rate limit (limit 2 through deps)", () => {
     expect((await create()).status).toBe(201);
   });
 });
+
+describe("GET /api/links (cursor pagination)", () => {
+  const BASE_TIME = Date.parse("2026-12-16T10:00:00.000Z");
+  const LINK_FIELDS = ["code", "createdAt", "expiresAt", "id", "originalUrl", "shortUrl"];
+  let prisma: PrismaClient;
+  let app: ReturnType<typeof createApp>;
+  let alice: { userId: string; cookie: string };
+  let bob: { userId: string; cookie: string };
+
+  beforeAll(async () => {
+    prisma = await getTestPrisma();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 } });
+    alice = await sessionCookieFor(prisma, "alice@example.com");
+    bob = await sessionCookieFor(prisma, "bob@example.com");
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  // A valid UUIDv7-shaped id whose order is known: the owner tag ("aa" or "bb")
+  // comes first in the last group, then n, so ids compare by (owner, n).
+  const idFor = (owner: "aa" | "bb", n: number) =>
+    `0190d6f6-0000-7000-8000-${owner}${n.toString(16).padStart(10, "0")}`;
+
+  // Inserts links with explicit ids and timestamps, so the expected order is fixed.
+  async function seed(userId: string, owner: "aa" | "bb", rows: { n: number; ms: number }[]) {
+    await prisma.link.createMany({
+      data: rows.map(({ n, ms }) => ({
+        id: idFor(owner, n),
+        userId,
+        shortCode: `t6-${owner}-${n}`,
+        originalUrl: `https://example.com/${owner}/${n}`,
+        createdAt: new Date(BASE_TIME + ms),
+      })),
+    });
+  }
+
+  // How a client (or an attacker) could build a cursor by hand.
+  const forgeCursor = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+  const list = (query: Record<string, string> = {}, cookie: string | null = alice.cookie) => {
+    const req = request(app).get("/api/links").query(query);
+    return cookie === null ? req : req.set("Cookie", cookie);
+  };
+
+  // Follows nextCursor until it is null, returning every page's ids.
+  async function allPages(limit: number, cookie = alice.cookie): Promise<string[][]> {
+    const pages: string[][] = [];
+    let cursor: string | null = null;
+    do {
+      const res = await list(cursor === null ? { limit: String(limit) } : { limit: String(limit), cursor }, cookie);
+      expect(res.status).toBe(200);
+      pages.push(res.body.links.map((link: { id: string }) => link.id));
+      cursor = res.body.nextCursor;
+    } while (cursor !== null && pages.length < 50);
+    return pages;
+  }
+
+  it("returns an empty first page when the user has no links", async () => {
+    const res = await list();
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ links: [], nextCursor: null });
+  });
+
+  it("pages 25 links as 20 then 5, newest first, with no duplicates or gaps", async () => {
+    await seed(alice.userId, "aa", Array.from({ length: 25 }, (_, i) => ({ n: i, ms: i })));
+    const newestFirst = Array.from({ length: 25 }, (_, i) => idFor("aa", 24 - i));
+
+    const first = await list();
+    expect(first.status).toBe(200);
+    expect(first.body.links).toHaveLength(20);
+    expect(typeof first.body.nextCursor).toBe("string");
+    expect(Object.keys(first.body.links[0]).sort()).toEqual(LINK_FIELDS);
+    expect(first.body.links[0]).toMatchObject({
+      code: "t6-aa-24",
+      shortUrl: `${PUBLIC_BASE_URL}/t6-aa-24`,
+      originalUrl: "https://example.com/aa/24",
+      expiresAt: null,
+      createdAt: new Date(BASE_TIME + 24).toISOString(),
+    });
+
+    const second = await list({ cursor: first.body.nextCursor });
+    expect(second.status).toBe(200);
+    expect(second.body.links).toHaveLength(5);
+    expect(second.body.nextCursor).toBeNull();
+
+    const ids = [...first.body.links, ...second.body.links].map((link: { id: string }) => link.id);
+    expect(ids).toEqual(newestFirst);
+  });
+
+  it("returns nextCursor null when the last page is exactly full", async () => {
+    await seed(alice.userId, "aa", Array.from({ length: 4 }, (_, i) => ({ n: i, ms: i })));
+
+    expect(await allPages(2)).toEqual([
+      [idFor("aa", 3), idFor("aa", 2)],
+      [idFor("aa", 1), idFor("aa", 0)],
+    ]);
+  });
+
+  // Same-millisecond creates are possible; the id breaks the tie.
+  it("splits links with identical createdAt correctly by id", async () => {
+    await seed(alice.userId, "aa", [1, 2, 3, 4, 5].map((n) => ({ n, ms: 0 })));
+
+    expect(await allPages(2)).toEqual([
+      [idFor("aa", 5), idFor("aa", 4)],
+      [idFor("aa", 3), idFor("aa", 2)],
+      [idFor("aa", 1)],
+    ]);
+  });
+
+  it("splits correctly where a page boundary falls inside a group of equal timestamps", async () => {
+    // n:0 at 0 ms; n:1..3 share 1 ms; n:4 at 2 ms.
+    await seed(alice.userId, "aa", [
+      { n: 0, ms: 0 },
+      { n: 1, ms: 1 },
+      { n: 2, ms: 1 },
+      { n: 3, ms: 1 },
+      { n: 4, ms: 2 },
+    ]);
+
+    expect((await allPages(2)).flat()).toEqual([4, 3, 2, 1, 0].map((n) => idFor("aa", n)));
+  });
+
+  it("never returns another user's links", async () => {
+    await seed(alice.userId, "aa", Array.from({ length: 3 }, (_, i) => ({ n: i, ms: i * 2 })));
+    await seed(bob.userId, "bb", Array.from({ length: 3 }, (_, i) => ({ n: i, ms: i * 2 + 1 })));
+
+    expect((await allPages(2)).flat()).toEqual([2, 1, 0].map((n) => idFor("aa", n)));
+    expect((await allPages(2, bob.cookie)).flat()).toEqual([2, 1, 0].map((n) => idFor("bb", n)));
+  });
+
+  // Authorization comes from the session, never from the cursor: a cursor taken
+  // from Bob's link only sets where Alice's own list starts.
+  it("with a cursor built from another user's link, returns only the caller's older links", async () => {
+    await seed(alice.userId, "aa", Array.from({ length: 10 }, (_, i) => ({ n: i, ms: i })));
+    await seed(bob.userId, "bb", [{ n: 0, ms: 5 }]);
+    const fromBob = forgeCursor({ createdAt: new Date(BASE_TIME + 5).toISOString(), id: idFor("bb", 0) });
+
+    const res = await list({ cursor: fromBob });
+
+    expect(res.status).toBe(200);
+    // Bob's id sorts above Alice's at the same instant, so Alice's 5 ms link is included.
+    expect(res.body.links.map((link: { id: string }) => link.id)).toEqual(
+      [5, 4, 3, 2, 1, 0].map((n) => idFor("aa", n)),
+    );
+    expect(res.body.nextCursor).toBeNull();
+  });
+
+  it.each(["0", "101", "abc"])("returns 400 for limit=%s", async (limit) => {
+    const res = await list({ limit });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Invalid query parameters");
+    expect(res.body.issues[0].path).toBe("limit");
+  });
+
+  it.each([
+    ["garbage", "@@@not-a-cursor@@@"],
+    ["non-JSON", Buffer.from("not json").toString("base64url")],
+    ["a bad UUID", forgeCursor({ createdAt: "2026-12-16T10:00:00.000Z", id: "not-a-uuid" })],
+    ["a bad date", forgeCursor({ createdAt: "2026-02-30T00:00:00.000Z", id: "0190d6f6-0000-7000-8000-0000000000aa" })],
+  ])("returns 400 for a cursor with %s, without echoing it", async (_label, cursor) => {
+    const res = await list({ cursor });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({
+      error: "Invalid query parameters",
+      issues: [{ path: "cursor", message: "Invalid cursor" }],
+    });
+  });
+
+  it("returns 401 without a session", async () => {
+    const res = await list({}, null);
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Authentication required" });
+  });
+});

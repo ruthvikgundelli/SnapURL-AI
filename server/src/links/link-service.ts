@@ -1,4 +1,5 @@
 import { Prisma, type Link, type PrismaClient } from "../generated/prisma/client.js";
+import { encodeCursor, type Cursor } from "./cursor.js";
 import type { CreateLinkInput } from "./link-schemas.js";
 import { generateShortCode } from "./short-code.js";
 
@@ -51,6 +52,35 @@ export async function createLink(prisma: PrismaClient, userId: string, input: Cr
     }
   }
   throw new Error(`Could not generate a unique short code after ${MAX_CODE_ATTEMPTS} attempts`);
+}
+
+// One page of the caller's links, newest first: (createdAt DESC, id DESC), which
+// the (user_id, created_at DESC, id DESC) index serves in order. One extra row
+// is fetched to learn whether another page exists. The owner always comes from
+// the session (userId), never from the cursor.
+export async function listLinks(
+  prisma: PrismaClient,
+  userId: string,
+  { limit, cursor }: { limit: number; cursor: Cursor | null },
+): Promise<{ links: Link[]; nextCursor: string | null }> {
+  // Rows after the cursor: createdAt < c OR (createdAt = c AND id < cid),
+  // written as createdAt <= c AND (createdAt < c OR id < cid), the same
+  // condition, so that createdAt <= c can bound the index scan.
+  const after =
+    cursor === null
+      ? {}
+      : { createdAt: { lte: cursor.createdAt }, OR: [{ createdAt: { lt: cursor.createdAt } }, { id: { lt: cursor.id } }] };
+
+  const rows = await prisma.link.findMany({
+    where: { userId, ...after },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: limit + 1,
+  });
+
+  const links = rows.slice(0, limit);
+  const last = links.at(-1);
+  const nextCursor = rows.length > limit && last !== undefined ? encodeCursor(last) : null;
+  return { links, nextCursor };
 }
 
 export function toLinkResponse(link: Link, publicBaseUrl: string): LinkResponse {

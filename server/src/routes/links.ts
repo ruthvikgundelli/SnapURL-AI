@@ -1,10 +1,11 @@
 import { Router } from "express";
 import type { AppDeps } from "../app.js";
 import { createRequireAuth } from "../auth/require-auth.js";
-import { createLinkBody } from "../links/link-schemas.js";
-import { AliasTakenError, createLink, toLinkResponse } from "../links/link-service.js";
+import { decodeCursor, InvalidCursorError, type Cursor } from "../links/cursor.js";
+import { createLinkBody, listQuery } from "../links/link-schemas.js";
+import { AliasTakenError, createLink, listLinks, toLinkResponse } from "../links/link-service.js";
 import { createRateLimiter, sendTooManyRequests } from "../security/rate-limiter.js";
-import { sendInvalidBody } from "./validation-error.js";
+import { sendInvalidBody, sendInvalidQuery } from "./validation-error.js";
 
 // /api/links routes: HTTP only (validation, status codes). The work happens in
 // link-service.ts. The CSRF guard in api-router.ts has already checked Origin,
@@ -34,6 +35,23 @@ export function createLinksRouter(deps: AppDeps): Router {
       if (!(error instanceof AliasTakenError)) throw error;
       res.status(409).json({ error: error.message });
     }
+  });
+
+  // The caller's links, one page at a time (M2). GET is not rate-limited.
+  router.get("/", async (req, res) => {
+    const parsed = listQuery.safeParse(req.query);
+    if (!parsed.success) return sendInvalidQuery(res, parsed.error);
+    let cursor: Cursor | null = null;
+    if (parsed.data.cursor !== undefined) {
+      try {
+        cursor = decodeCursor(parsed.data.cursor);
+      } catch (error) {
+        if (!(error instanceof InvalidCursorError)) throw error;
+        return sendInvalidQuery(res, [{ path: "cursor", message: error.message }]);
+      }
+    }
+    const page = await listLinks(deps.prisma, req.user!.id, { limit: parsed.data.limit, cursor });
+    res.json({ links: page.links.map((link) => toLinkResponse(link, publicBaseUrl)), nextCursor: page.nextCursor });
   });
 
   return router;
