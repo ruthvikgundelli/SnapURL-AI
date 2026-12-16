@@ -8,7 +8,7 @@ Last updated: 2026-12-16 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T3 of T1–T17 done |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T4 of T1–T17 done; T5 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -127,7 +127,38 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - Verification (reported by Claude, run locally): typecheck ✅, unit 272/272 ✅, integration 50/50 ✅, build ✅, `git diff --check` clean
     - `snapurl_dev` and `snapurl_test` were both checked with read-only probes: UTC session, writes and reads at the correct instant, SQL `now()` within a few ms of the JavaScript clock
   - The dev user's timestamps were deliberately left unchanged. They may be approximately 5 h 30 m earlier than intended, but their original intended values have not been independently established. Prisma now reads the stored values as they are. No feature displays them yet.
-- Next: T4 (`POST /api/links`), not started; waits for approval.
+- **T4** "feat(links): create short links" (`361ad752bce9d9617935548bb167bda33a517163`): complete
+  - `PUBLIC_BASE_URL` (D2) in `src/config/env.ts`:
+    - a bare http(s) origin, stored normalised
+    - defaults to `http://localhost:5050` outside production and is required in production
+    - shares one validator with `APP_ORIGIN`; added to both `.env.example` files
+  - `AppDeps` gains the required `links: LinkConfig` (`{ publicBaseUrl }`) (D5); `index.ts` builds it from the validated env
+  - `src/links/link-schemas.ts`: `createLinkBody(publicBaseUrl)`, a strict Zod schema `{ url, alias? }`
+    - the URL is trimmed, then must be at most 2048 characters, contain no spaces or control characters, be absolute (`URL.canParse`) and use `http:` or `https:`
+    - it must not use SnapURL's own hostname, whatever the scheme, port, letter case or a trailing dot. Other hostnames, including subdomains, are allowed. In development this refuses every `localhost` port.
+    - the URL is stored and returned exactly as submitted (trimmed only); the parser is used to validate, not to rewrite
+    - `alias` uses the existing `aliasSchema`; unknown keys, including `expiresAt`, get 400 until T14
+  - `src/links/link-service.ts`:
+    - `createLink`: a random code is inserted with no lookup first; only P2002 is retried, with a new code, for at most 5 attempts, then it throws (500 through `errorHandler`). Other errors are not retried.
+    - an alias is inserted once; P2002 becomes `AliasTakenError` (409) with no retry
+    - `toLinkResponse` returns `{ id, code, shortUrl, originalUrl, expiresAt, createdAt }`, where `shortUrl` is `PUBLIC_BASE_URL/<code>`
+  - `src/routes/links.ts`: `createLinksRouter` with `requireAuth`, then `POST /` (201 / 400 / 409); mounted in `api-router.ts` as `/links`, with no new top-level mount
+    - order of checks: CSRF 403, then authentication 401, then body validation 400
+  - `sendInvalidBody` moved unchanged from `routes/auth.ts` to `src/routes/validation-error.ts` (D6)
+  - Existing tests that build `createApp` got a `links` fixture, including `src/db/create-prisma.test.ts`, which the plan did not list
+  - Review changes before implementation (requested by the developer): the own-host check compares hostnames only (an earlier host-and-port proposal would have allowed another port), and the URL is stored as submitted rather than normalised
+- T4 verification, **reported by Claude** (run locally at the final working tree before `361ad75`; not re-run by anyone else):
+  - tests written first and shown failing: the two new unit files could not load their modules; `env.test.ts` 9 failed / 39 passed; `links.int.test.ts` 7 failed / 1 passed (the foreign-Origin 403 already passed through the T1 CSRF guard)
+  - after implementation: typecheck ✅, build ✅, unit 315/315 ✅ (20 files), integration 58/58 ✅ (6 files), `git diff --check` clean
+  - two test expectations written in the red phase were wrong and were corrected (not code bugs): a one-letter alias reports two issues, and `"not a url"` is now caught by the whitespace rule
+  - live checks against the built server and `snapurl_dev`: register 201; create 201 with `originalUrl` unchanged; alias `T4-Live` 201 stored as `t4-live`; same alias again 409; `http://localhost:3000/x` 400 (own hostname, other port); no session 401; foreign Origin 403; clean shutdown. `createdAt` values were correct UTC.
+  - before staging, the four code-generation guarantees were checked in the source and its tests (7 base36 characters from `crypto.randomInt`, reserved codes regenerated, at most 5 random-code attempts, alias clash not retried); link unit tests 49/49 ✅
+- T4 checks **independently confirmed by the developer**: the full staged diff was reviewed and approved before the commit. Git confirms the commit: exactly 20 files, 617 insertions, 35 deletions; the staged diff was byte-identical to the reviewed one. No independent review agent was run for T4.
+- Git status after T4: `develop` at `361ad75`, 35 commits ahead of `origin/develop`, not pushed. The only working-tree changes are off-limits and untouched: the deleted `frontend/.gitkeep`, untracked `frontend/` pages, `experiment/` and `HANDOFF.md` (this `STATE.md` update is uncommitted).
+- Remaining tasks, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T5 creation rate limit, T6 list with cursor pagination, T7 get/update/delete by id, T8 redirect, T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T5** (rate-limit link creation), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -147,6 +178,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 
 ## Optional cleanup (not blockers)
 - `snapurl_dev` has one throwaway account from the Task 5 curl checks, `demo-1797375687@example.com`; delete it if you want a clean dev database
+- `snapurl_dev` also has the T4 live-check account `t4-live-check@example.com` and its 2 links (codes `5hbpjmr` and `t4-live`); same option
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
