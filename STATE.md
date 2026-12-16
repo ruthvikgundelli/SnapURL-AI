@@ -8,7 +8,7 @@ Last updated: 2026-12-16 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T5 of T1–T17 done; T6 next |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T6 of T1–T17 done; T7 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -171,10 +171,41 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - live check against the built server and `snapurl_dev`: creates 1–30 returned 201, the 31st returned 429, and a further request showed `Retry-After: 60`; clean shutdown
 - T5 commit: made by the developer. Claude confirmed with Git that it contains the same 13 files (155 insertions, 16 deletions) and is byte-identical to the reviewed diff. No independent review agent was run for T5.
 - Git status after T5: `develop` at `2fac97c`, 37 commits ahead of `origin/develop`, not pushed. The working tree contains this uncommitted `STATE.md` update and the pre-existing off-limits changes.
-- Remaining tasks after T5, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks at T5 completion (historical record; superseded by the post-T6 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T6 list with cursor pagination, T7 get/update/delete by id, T8 redirect, T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T6** (`GET /api/links` with cursor pagination), not started; waits for approval.
+- **T6** "feat(links): list a user's links with cursor pagination" (`e2e6821`): complete
+  - `GET /api/links?limit=&cursor=`, behind the existing `requireAuth` (401 without a session); not rate-limited, and GET needs no CSRF check
+    - response 200 `{ links: [...], nextCursor: string | null }`; each link has the T4 response fields
+    - `limit`: a whole number from 1 to 100, default 20 (an empty value also gives 20); `cursor`: an optional single string; repeated parameters are refused; unknown parameters are ignored
+  - Stable ordering `createdAt DESC, id DESC`, served by `links_user_id_created_at_id_idx` (T3). `limit + 1` rows are fetched; `nextCursor` comes from the last returned row only when the extra row exists.
+  - Ownership isolation: the query always filters by `req.user.id`. The cursor holds only a position (`createdAt`, `id`), never a user. A cursor taken from another user's link therefore cannot expose that user's links; it can only change where the caller's own list starts, so it can skip or repeat the caller's own links (M2). Cursors are not signed (no HMAC in v1).
+  - `src/links/cursor.ts`: `encodeCursor` (Base64URL JSON of `{ createdAt, id }`) and `decodeCursor`
+    - the Base64URL character set is checked first, because `Buffer` silently ignores invalid characters
+    - the JSON is parsed in a try/catch, then checked with Zod: `createdAt` must be an ISO datetime in the exact canonical `toISOString()` form (so a rolled-over date such as 30 February is refused), and `id` must be a UUID
+    - any failure throws `InvalidCursorError`, whose message never includes the cursor
+  - Invalid query responses: 400 `{ error: "Invalid query parameters", issues }` through the new `sendInvalidQuery` in `routes/validation-error.ts`; a bad cursor gives `issues: [{ path: "cursor", message: "Invalid cursor" }]`. `sendInvalidBody` output is unchanged (the issue mapping is now a shared private helper).
+  - Cursor condition: the plan's `createdAt < c OR (createdAt = c AND id < cid)` is written as the equivalent `createdAt <= c AND (createdAt < c OR id < cid)`, so `createdAt <= c` bounds the index scan. Chosen after the EXPLAIN comparison below.
+  - Green-phase fix: Zod 4 runs `.refine` even after `z.iso.datetime()` fails, so `toISOString()` threw a `RangeError` for dates like `"yesterday"`; the refine now checks the date is valid first. Caught by 3 cursor unit tests; no test was changed.
+  - No schema change and no migration.
+- T6 verification, **reported by Claude** (run locally at the final working tree before `e2e6821`; not re-run by anyone else):
+  - tests written first and reviewed red: `cursor.test.ts` could not load its module; `link-schemas.test.ts` 10 failed / 28 passed; `links.int.test.ts` 14 failed (all 404) / 14 passed (the 401 test already passed through `requireAuth`)
+  - after implementation: typecheck ✅, unit 359/359 ✅ (21 files), integration 78/78 ✅ (6 files), build ✅, `git diff --check` clean
+  - integration tests cover: 25 links paged as 20 + 5 with no duplicates or gaps; an exactly-full last page; identical `createdAt` values split by `id`; a page boundary inside a group of equal timestamps; another user's links never returned; a cursor built from another user's link; limits `0`, `101`, `abc`; four kinds of bad cursor; no session; an empty list
+- T6 EXPLAIN investigation on `snapurl_dev`, **reported by Claude** (separately approved):
+  - target verified before any write: the URL and the session both reported `snapurl_dev` (localhost:5432, PostgreSQL 18.6, session TimeZone UTC)
+  - seeded a throwaway user `t6-explain@example.com` with 1,000 links, one per minute, then `ANALYZE links`; inserts only, no existing data changed
+  - the exact SQL Prisma generated was captured from its query log and run with `EXPLAIN (ANALYZE, BUFFERS)`; both forms used the same data, columns, ordering and `LIMIT 21`; each was run once to warm the cache, and the second run is reported
+  - every plan was `Limit → Index Scan using links_user_id_created_at_id_idx` with no separate Sort node; both forms returned identical rows
+  - page 2 (cursor at link 20): OR form had Index Cond `user_id` only, 20 rows removed by Filter, 4 shared buffers, 0.063 ms; `lte` form had Index Cond `user_id AND created_at <= c`, 1 row removed, 4 buffers, 0.067 ms
+  - deep page (cursor at link 900, an extra case): OR form removed 900 rows by Filter, 23 buffers, 0.435 ms; `lte` form removed 1 row, 3 buffers, 0.058 ms
+  - limitations: 1,000 links for one throwaway user only; warm local cache (all shared hits) on one machine; seeded timestamps were 1 minute apart, so there was no equal-timestamp benchmark data (that case is covered by the integration tests only)
+- T6 commit: made by the developer. Claude confirmed with Git that it contains the same 8 files (435 insertions, 7 deletions) and is byte-identical to the verified diff. No independent review agent was run for T6.
+- Git status after T6: `develop` at `e2e6821`, 39 commits ahead of `origin/develop`, not pushed. The working tree contains this uncommitted `STATE.md` update and the pre-existing off-limits changes.
+- Remaining tasks after T6, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T7 get/update/delete by id, T8 redirect, T9 UUIDv7 helper, T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T7** (`GET`, `PATCH`, `DELETE /api/links/:id`), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -189,7 +220,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - scrypt memory: about 128 MiB per hash, at most 2 at once (Task 2 benchmark: peak RSS +257 MiB at concurrency 2); measure and tune concurrency for the container at Milestone 7
 - Prod `postinstall` needs `prisma` devDependency; Vite proxy port hard-coded; POSIX-only scripts: Milestone 7
 - Rate limiting behind Railway's proxy: configure Express `trust proxy` correctly, otherwise every request appears to come from the proxy and all users share one address limit: Milestone 7
-- README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` and its 429: Milestone 3 T13 (docs closure)
+- README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` (with its 429) and `GET /api/links` (with its query parameters and cursor): Milestone 3 T13 (docs closure)
 - Rate-limit counts are per process (reset on restart, not shared): evaluate a shared store if more than one server instance is deployed: Milestone 7
 - Deployment topology and the session cookie (Revision 3's D16): different origins are not necessarily different sites, but the default Vercel (`*.vercel.app`) and Railway (`*.up.railway.app`) domains are separate sites, so calls from the client to the API would be cross-site and the `SameSite=Lax` session cookie would not be sent. `APP_ORIGIN` must also be the client's origin. Plan same-site serving (for example the client and API on subdomains of one custom domain, or the API behind the client's domain), or else revisit the cookie and CSRF settings: Milestone 7
 
@@ -197,6 +228,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - `snapurl_dev` has one throwaway account from the Task 5 curl checks, `demo-1797375687@example.com`; delete it if you want a clean dev database
 - `snapurl_dev` also has the T4 live-check account `t4-live-check@example.com` and its 2 links (codes `5hbpjmr` and `t4-live`); same option
 - `snapurl_dev` also has the T5 live-check account `t5-live-check@example.com` and its 30 links; keep them for now (developer decision, not to be deleted)
+- `snapurl_dev` also has the T6 EXPLAIN account `t6-explain@example.com` (cannot log in) and its 1,000 links; keep them for now (not to be deleted without approval)
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
