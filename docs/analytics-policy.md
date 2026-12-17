@@ -1,9 +1,9 @@
 # Click analytics policy
 
-This page covers what SnapURL-AI records when someone follows a short link, and the limits of those counts. The code is in `server/src/clicks/` (`click-event.ts` and `click-buffer.ts`) and `server/src/routes/redirect.ts`.
+This page covers what SnapURL-AI records when someone follows a short link, and the limits of those counts. The code is in `server/src/clicks/` (`bot-filter.ts`, `click-event.ts` and `click-buffer.ts`) and `server/src/routes/redirect.ts`.
 
 ## What is recorded
-A click is recorded when a `GET /:code` request finds a link and is redirected with a 302. Each click is stored as one row in `clicks`:
+A click is recorded when a `GET /:code` request finds a live link, is redirected with a 302, and passes the filters in "What is not counted". Each click is stored as one row in `clicks`:
 
 | Column | Value |
 |---|---|
@@ -19,10 +19,20 @@ A click is recorded when a `GET /:code` request finds a link and is redirected w
 - Log lines about clicks contain counts and error labels only, never click contents.
 
 ## What is not counted
-- **`HEAD` requests are redirected but never counted.** Express sends `HEAD` to the same handler as `GET`, so the redirect checks `req.method`.
+These requests still get their normal redirect; they are only left out of the counts. One function, `shouldRecordClick` in `server/src/clicks/bot-filter.ts`, makes the decision.
+
+- **`HEAD` requests are redirected but never counted.** Express sends `HEAD` to the same handler as `GET`, so only `GET` is counted.
+- **Prefetches are not counted:** a `Purpose` or `Sec-Purpose` header whose value contains `prefetch`, in any letter case (for example `Sec-Purpose: prefetch;prerender`). Other headers make no difference.
+- **A missing or empty `User-Agent` is not counted.**
+- **Bots are not counted:** a `User-Agent` that contains any of these, in any letter case:
+
+  ```
+  bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|linkedinbot|embedly|preview|headless|curl|wget|python-requests|go-http-client
+  ```
+
+  **curl is filtered by this list:** plain curl sends `User-Agent: curl/<version>`, which contains `curl`. To count a manual test click, send a browser user agent, for example `curl -A "Mozilla/5.0" http://localhost:5050/<code>`. The list is a simple filter, not bot detection: a bot that sends a browser user agent is still counted.
 - Reserved paths, malformed codes and unknown codes (404) are not counted.
 - **Expired links are not counted.** A link whose `expiresAt` is now or earlier answers `410 Gone` before any click is recorded.
-- **Until click filtering is added (Milestone 3 T15), every other `GET` is counted.** That includes requests from curl, bots, link-preview crawlers and browser prefetches.
 
 ## Counts are best-effort
 The redirect never waits for the database. It hands the click to a bounded in-memory buffer and sends the 302 at once. The buffer writes clicks to PostgreSQL in batches in the background: on a timer (`CLICK_FLUSH_INTERVAL_MS`), or as soon as `CLICK_FLUSH_MAX_BATCH` clicks are waiting. A click therefore appears in the database shortly after the redirect, not during it.

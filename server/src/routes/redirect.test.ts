@@ -89,7 +89,7 @@ describe("GET /:code (fake Prisma)", () => {
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
     findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x", expiresAt });
 
-    const res = await request(app).get("/abc1234");
+    const res = await request(app).get("/abc1234").set("User-Agent", "Mozilla/5.0");
 
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe("https://example.com/x");
@@ -128,7 +128,7 @@ describe("GET /:code (fake Prisma)", () => {
     });
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const res = await request(app).get("/abc1234");
+    const res = await request(app).get("/abc1234").set("User-Agent", "Mozilla/5.0");
 
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe("https://example.com/x");

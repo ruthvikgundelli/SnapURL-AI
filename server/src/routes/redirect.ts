@@ -1,5 +1,6 @@
 import { Router } from "express";
 import type { AppDeps } from "../app.js";
+import { shouldRecordClick } from "../clicks/bot-filter.js";
 import { toClickEvent } from "../clicks/click-event.js";
 import { describeError } from "../errors/describe-error.js";
 import { isLookupableCode } from "../links/short-code.js";
@@ -33,9 +34,9 @@ export function createRedirectRouter(deps: AppDeps): Router {
       return res.set("Cache-Control", "no-store").status(410).json({ error: "Short link has expired" });
     }
 
-    // HEAD is redirected but never counted (D8). A failure to record a click
-    // never breaks the redirect.
-    if (req.method === "GET") {
+    // HEAD, prefetches, a missing or empty User-Agent and bots are redirected
+    // but not counted (D8, S2). A failure to record a click never breaks the redirect.
+    if (shouldRecordClick(req)) {
       try {
         deps.clickBuffer.record(toClickEvent(link.id, req));
       } catch (error) {

@@ -283,7 +283,7 @@ Logged-in users create and manage short links under `/api/links`. Every route ne
 
 ### Click recording
 
-Each `GET` redirect records one click: the time, the `User-Agent` (cut to 512 characters) and the referrer's origin only (for example `https://news.example`). **No IP address is stored.** `HEAD` requests are never counted. Until click filtering arrives (Milestone 3 T15), every other `GET` counts, including curl and bots.
+Each `GET` redirect records one click: the time, the `User-Agent` (cut to 512 characters) and the referrer's origin only (for example `https://news.example`). **No IP address is stored.** `HEAD` requests, prefetches, requests with a missing or empty `User-Agent`, and bots (including plain curl, whose `User-Agent` is `curl/<version>`) still get the redirect but are not counted.
 
 The redirect never waits for the database: clicks go into a bounded in-memory buffer that writes them in batches in the background, so a click appears in `clicks` shortly after the redirect. On shutdown the server writes what it can within `SHUTDOWN_TIMEOUT_MS`. Counts are best-effort: clicks can be dropped when the buffer is full, after repeated write failures, when the link was deleted first, at the shutdown deadline, or in a crash. [docs/analytics-policy.md](docs/analytics-policy.md) describes exactly what is stored and when clicks can be lost.
 
@@ -389,12 +389,13 @@ Before each run, the integration setup applies any pending migrations to `snapur
 ### Implemented (Milestone 3 follow-ups)
 
 - Link expiry: an optional `expiresAt` on create and `PATCH`; an expired link answers `410 Gone` and is not counted.
+- Click filtering: prefetch requests, a missing or empty `User-Agent`, and recognized bots (including plain curl) are redirected but not counted.
 
 ### Planned milestones
 
 None of the following features exist yet.
 
-3. **Milestone 3 follow-ups:** click filtering (prefetch, missing User-Agent, bots), and a redirect benchmark, followed by a decision on whether a cache is needed.
+3. **Milestone 3 follow-ups:** a redirect benchmark, followed by a decision on whether a cache is needed.
 4. **Analytics:** click statistics and charts with Recharts.
 5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
 6. **Public link profiles.**

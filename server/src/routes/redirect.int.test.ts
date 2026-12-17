@@ -1,10 +1,10 @@
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTestPrisma, resetDatabase } from "../../test/test-db.js";
 import { createApp, type AuthConfig } from "../app.js";
 import { SESSION_COOKIE_NAME } from "../auth/cookies.js";
 import { signSessionToken } from "../auth/tokens.js";
-import { createClickBuffer } from "../clicks/click-buffer.js";
+import { createClickBuffer, type ClickEvent } from "../clicks/click-buffer.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 
 const APP_ORIGIN = "http://localhost:5173";
@@ -210,5 +210,52 @@ describe("GET /:code redirect (real snapurl_test database)", () => {
 
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ error: "Route not found: GET /dashboard" });
+  });
+
+  // S2: these requests get the normal redirect, but no click is handed to the buffer.
+  describe("click filtering", () => {
+    const BROWSER_UA = "Mozilla/5.0";
+    const DESTINATION = "https://example.com/filtered";
+    let record: ReturnType<typeof vi.fn<(event: ClickEvent) => void>>;
+    let recordingApp: ReturnType<typeof createApp>;
+    let link: { id: string; code: string };
+
+    beforeEach(async () => {
+      record = vi.fn<(event: ClickEvent) => void>();
+      recordingApp = createApp({ prisma, auth: AUTH, links: LINKS, clickBuffer: { record } });
+      link = await createLink({ url: DESTINATION });
+    });
+
+    // Headers to send; a missing User-Agent means none is set (supertest sends none by default).
+    it.each<[string, Record<string, string>]>([
+      ["Sec-Purpose: prefetch", { "User-Agent": BROWSER_UA, "Sec-Purpose": "prefetch" }],
+      ["Purpose: prefetch", { "User-Agent": BROWSER_UA, Purpose: "prefetch" }],
+      ["a missing User-Agent", {}],
+      ["an empty User-Agent", { "User-Agent": "" }],
+      ["the bot User-Agent curl/8.7.1", { "User-Agent": "curl/8.7.1" }],
+    ])("redirects %s with 302 but records no click", async (_label, headers) => {
+      const res = await request(recordingApp).get(`/${link.code}`).set(headers);
+
+      expect(res.status).toBe(302);
+      expect(res.headers.location).toBe(DESTINATION);
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    // Regression for D8 (T12).
+    it("still records no click for HEAD", async () => {
+      const res = await request(recordingApp).head(`/${link.code}`).set("User-Agent", BROWSER_UA);
+
+      expect(res.status).toBe(302);
+      expect(record).not.toHaveBeenCalled();
+    });
+
+    it("records one click for a GET from a browser User-Agent", async () => {
+      const res = await request(recordingApp).get(`/${link.code}`).set("User-Agent", BROWSER_UA);
+
+      expect(res.status).toBe(302);
+      expect(res.headers.location).toBe(DESTINATION);
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record.mock.calls[0]?.[0]).toMatchObject({ linkId: link.id, userAgent: BROWSER_UA });
+    });
   });
 });
