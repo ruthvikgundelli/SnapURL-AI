@@ -8,7 +8,7 @@ Last updated: 2026-12-17 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T12 of T1–T17 done; T13 next |
+| 3 | Links, redirect and click recording (backend only) | MUST scope complete (T1–T13, reviewed and live-checked); SHOULD T14–T16 and CONDITIONAL T17 remain |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -326,16 +326,47 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - **real P2003** (first time against PostgreSQL rather than a fake client): restarted with a one-off `CLICK_FLUSH_INTERVAL_MS=60000` in the command's environment (`.env` not edited); `GET /t12-live-b` → 302 with no row yet; `DELETE /api/links/<id>` → 204; SIGINT → `Click buffer: dropped 1 clicks for deleted links (PrismaClientKnownRequestError: P2003)` and `Click buffer drained: written 0; dropped: full 0, after retries 0, deleted links 1, on shutdown 0.`; exit code 0; 0 rows for link B, link A's row kept
   - afterwards: only Claude's own processes were stopped, port 5050 free, `server/dist/` removed; the throwaway account kept (developer instruction)
 - T12 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `a8dd198` has parent `f232d45`, contains exactly the 14 approved files (258 insertions, 30 deletions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T12.
-- Remaining tasks after T12, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks after T12 (historical record; superseded by the post-T13 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T13** (MUST closure: README docs, `STATE.md`, full manual check, review), not started; waits for approval.
+- **T13** MUST closure (M9): documented, reviewed, verified and live-checked. **The Milestone 3 MUST scope (T1–T13) is complete.** Two commits before this record:
+  - `220e8ee` "fix(clicks): drop referrer origins too long for the column": `src/clicks/click-event.ts`, `src/clicks/click-event.test.ts`, `docs/analytics-policy.md`
+  - `ac74d6a` "docs: document links, redirects and click recording": `README.md`
+- T13 README: new "Environment variables" table (all 12 variables in `env.ts`: required, default, purpose); new "Links and redirects" section (endpoint table with statuses, link fields, URL and alias rules, owner-only 404, cursor pagination, the creation limit counted before validation, alias reuse after delete), "The redirect" (302 not 301, database read on every visit, 404 body, reserved paths falling through, HEAD) and "Click recording" (stored fields, no IP, HEAD never counted, curl and bots counted until T15, best-effort, link to `docs/analytics-policy.md`, curl examples); repository tree updated; new "Implemented (Milestone 3 …)" section; the planned item now lists only the T14–T17 follow-ups. Statuses, defaults and limits were checked against the code, not the plan.
+- T13 environment check: `server/.env.example` and the root `.env.example` both have the same 12 keys and defaults as `env.ts` (secrets as `CHANGE_ME` placeholders; the root file also lists the planned `GEMINI_API_KEY` and `GEOIP_API_KEY`). No discrepancy, so neither file changed.
+- T13 independent review, **reported by Claude** (a read-only review agent on `97f1848..e0e4632`, the whole MUST diff; developer-approved): no high-severity findings. Ownership, validation, redirect safety, CSRF, reserved paths, pagination, the rate limiter, click-buffer accounting, shutdown, logs and M1–M8 found sound. Findings:
+  1. **Medium, fixed:** `referrerOrigin()` did not cap the origin's length, but `clicks.referrer` is `VarChar(2048)`. One request with a very long Referer hostname (reproduced in Node: a 5,011-character origin from a 5,013-byte header, under Node's 16 KB limit) would make PostgreSQL reject the whole batch insert, which is retried and then dropped with up to 500 real clicks (`droppedAfterRetries`). The database rejection itself was not observed. Fix: an origin longer than 2048 characters becomes null, plus one unit test (written first, red: 1 failed of 10).
+  2. **Low, deferred:** the "not SnapURL itself" check compares hostnames only (see Deferred).
+  3. **Low, deferred, not investigated:** `CLICK_FLUSH_MAX_BATCH` has no upper bound (see Deferred).
+  4. **Nit, fixed:** `docs/analytics-policy.md` said clicks after the drain "in practice" never arrive; it now says they rarely arrive and explains the in-flight request case at the deadline.
+  5. **Nit, fixed:** the README tree was out of date (covered by the README work).
+  - The same agent then reviewed the follow-up fix: correct and sufficient (the check runs on the final, ASCII `url.origin`, covering punycode, IPv6 and ports), the wording accurate, no blocking issues; its one nit on the finding-2 Deferred wording was applied.
+- T13 verification, **reported by Claude**:
+  - fresh run before the fix: typecheck ✅, unit 481/481 ✅ (26 files), integration 101/101 ✅ (7 files), build ✅
+  - after the fix: focused `click-event.test.ts` 10/10; typecheck ✅, unit 482/482 ✅ (26 files), integration 101/101 ✅ (7 files), build ✅ (`server/dist/` removed afterwards), `git diff --check` clean
+  - secret scan of the 4,957 added lines in `97f1848..e0e4632` plus the README diff: no credentials, keys, tokens or real env assignments; the 11 long-string matches were 7 commit hashes and 1 migration folder name in `STATE.md`, and 3 `test-only-…` signing-key fixtures in tests; no values printed
+- T13 live check on `snapurl_dev`, **reported by Claude** (built server on port 5050, including the referrer fix; throwaway account `t13-live-check@example.com`):
+  - register → 201; create random (`pwksze1`) and alias (`t13-live`) → 201 each
+  - `GET /api/links?limit=1` → the alias (newest) plus `nextCursor`; the second page → `pwksze1` and `nextCursor: null`; only the account's own links listed
+  - redirect `/t13-live` → 302 to the original URL; PATCH the URL → 200; redirect → 302 to the updated URL
+  - DELETE → 204; `/t13-live` → 404 `{"error":"Short link not found"}`; its 2 written clicks removed by the cascade
+  - after the 60-second creation window reset: 31 creates → exactly 30 × 201, then 429 with `Retry-After: 60`
+  - `POST /api/links` with `Origin: https://evil.example` → 403 `{"error":"Request origin not allowed"}`
+  - light load (browser-UA GETs to `/pwksze1` every 50 ms), SIGINT after 22 → logs in order: SIGINT received → `HTTP server closed; all requests finished.` → `Click buffer drained: written 24; dropped: full 0, after retries 0, deleted links 0, on shutdown 0.` → `Database client disconnected.`; exit code 0; port 5050 free. `written 24` = the alias's 2 clicks + 22; `pwksze1` has exactly 22 click rows (referrer `https://news.example`, UA `Mozilla/5.0`); requests after the close were refused
+  - afterwards: only Claude's own process stopped, `server/dist/` and temporary files removed; the account and its 31 links kept (developer instruction)
+- T13 commits: made by Claude after the developer's explicit approval. Not pushed.
+- Remaining tasks after T13, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark (installing `autocannon` needs approval)
+  - CONDITIONAL: T17 cache decision
+- Next: **T14** (link expiry, 410), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
 - ~~Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 T11 (bounded graceful shutdown)~~: done in Milestone 3 T11 (`362060f`): shutdown is bounded by `SHUTDOWN_TIMEOUT_MS`, and a second signal is logged and ignored
 - ~~README: server lets shell DATABASE_URL win, Prisma CLI doesn't~~: done (README "Shell variables and the server" note, Milestone 2 closure)
 - IP-column test regex too broad (`schema.int.test.ts:229`): next change to `clicks`
+- Known limit (T13 review, accepted): the "not SnapURL itself" destination check compares hostnames only, so another name for the same server (e.g. `127.0.0.1` vs `localhost`, or a platform's default domain beside a custom `PUBLIC_BASE_URL`) can create a redirect loop whose GET hops are each counted as clicks. Matches M1 as written; revisit before deployment (Milestone 7). Click filtering (T15) would not prevent the loop, since a real browser's hops still count
+- Known limit (T13 review, not investigated): `CLICK_FLUSH_MAX_BATCH` has no upper bound; a very large value (above about 10,900 rows × 6 columns) might exceed PostgreSQL's 65,535 bind-parameter limit unless Prisma splits `createMany`. The default 500 is far below it; revisit if the batch size is ever raised
 - Unfailable NODE_ENV check in `test/global-setup.ts`; `.env.test`-only name match in `prisma-env.ts`: later test cleanup
 - Prisma CLI can't use a process-env DATABASE_URL (Railway): before deployment, Milestone 7
 - ~~Milestone 3 plan (frozen): carry /api/health/db into createApiRouter; "only route" wording stale~~: done in Milestone 3 T1 (`/api/health/db` is served by `createApiRouter`). The frozen plan is superseded by `docs/MILESTONE-3-REQUIREMENTS.md`
@@ -344,7 +375,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - scrypt memory: about 128 MiB per hash, at most 2 at once (Task 2 benchmark: peak RSS +257 MiB at concurrency 2); measure and tune concurrency for the container at Milestone 7
 - Prod `postinstall` needs `prisma` devDependency; Vite proxy port hard-coded; POSIX-only scripts: Milestone 7
 - Rate limiting behind Railway's proxy: configure Express `trust proxy` correctly, otherwise every request appears to come from the proxy and all users share one address limit: Milestone 7
-- README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` (with its 429) and `GET /api/links` (with its query parameters and cursor) and `GET`/`PATCH`/`DELETE /api/links/:id` (with alias reuse after delete), and the public `GET /:code` redirect (302, its 404 body, reserved paths falling through): Milestone 3 T13 (docs closure)
+- ~~README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` (with its 429) and `GET /api/links` (with its query parameters and cursor) and `GET`/`PATCH`/`DELETE /api/links/:id` (with alias reuse after delete), and the public `GET /:code` redirect (302, its 404 body, reserved paths falling through): Milestone 3 T13 (docs closure)~~: done in Milestone 3 T13 (`ac74d6a`)
 - Rate-limit counts are per process (reset on restart, not shared): evaluate a shared store if more than one server instance is deployed: Milestone 7
 - Deployment topology and the session cookie (Revision 3's D16): different origins are not necessarily different sites, but the default Vercel (`*.vercel.app`) and Railway (`*.up.railway.app`) domains are separate sites, so calls from the client to the API would be cross-site and the `SameSite=Lax` session cookie would not be sent. `APP_ORIGIN` must also be the client's origin. Plan same-site serving (for example the client and API on subdomains of one custom domain, or the API behind the client's domain), or else revisit the cookie and CSRF settings: Milestone 7
 
@@ -356,6 +387,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - `snapurl_dev` also has the T7 live-check accounts: `t7-live-check@example.com` with 1 link (code `qkjihb2`, from the invalid first attempt) and `t7-live-check-2@example.com` with no links; neither password was kept; keep them for now (not to be deleted without approval)
 - `snapurl_dev` also has the T8 live-check account `t8-live-check@example.com` with no links (its test link was deleted); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T12 live-check account `t12-live-check@example.com` with 1 link (code `t12-live-a`) and its 1 click (link `t12-live-b` was deleted in the P2003 check); the password was not kept; keep it for now (not to be deleted without approval)
+- `snapurl_dev` also has the T13 live-check account `t13-live-check@example.com` with 31 links (code `pwksze1` with 22 clicks, plus 30 links from the rate-limit check; alias `t13-live` was deleted in the check); the password was not kept; keep it for now (not to be deleted without approval)
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
