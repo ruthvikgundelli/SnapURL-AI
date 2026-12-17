@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-17 · Branch: `develop` (not pushed)
+Last updated: 2026-12-18 · Branch: `develop` (not pushed)
 
 ## Milestones
 | # | Milestone | Status |
@@ -8,7 +8,7 @@ Last updated: 2026-12-17 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | MUST scope complete (T1–T13, reviewed and live-checked); SHOULD T14 done; SHOULD T15–T16 and CONDITIONAL T17 remain |
+| 3 | Links, redirect and click recording (backend only) | MUST scope complete (T1–T13, reviewed and live-checked); SHOULD T14–T15 done; SHOULD T16 and CONDITIONAL T17 remain |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -382,10 +382,29 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
     - SIGINT → `Click buffer drained: written 2; dropped: full 0, after retries 0, deleted links 0, on shutdown 0.`, then `Database client disconnected.`; port 5050 free
     - afterwards: only Claude's own process stopped, `server/dist/` and temporary files removed; the account and its link kept (developer instruction)
   - T14 commit: made by the developer. Claude confirmed with Git that `40c8913` has parent `49e26d8` and contains exactly the 10 reviewed files (186 insertions, 34 deletions), with no difference from the reviewed working tree. Not pushed.
-- Remaining tasks after T14, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks after T14 (historical record; superseded by the post-T15 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - SHOULD: T15 click filtering, T16 redirect benchmark (installing `autocannon` needs approval)
   - CONDITIONAL: T17 cache decision
-- Next: **T15** (click filtering), not started; waits for approval.
+- **T15** "feat(clicks): skip bots, prefetch and requests without a user agent" (`daaa5d0`): complete (S2)
+  - Every request still gets its normal redirect; these are not counted: `HEAD` (D8, unchanged), a `Purpose` or `Sec-Purpose` value containing `prefetch` in any letter case (e.g. `prefetch;prerender`), a missing or empty `User-Agent`, and a `User-Agent` matching the case-insensitive `BOT_PATTERN` `bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|linkedinbot|embedly|preview|headless|curl|wget|python-requests|go-http-client`. Plain curl (`curl/<version>`) is filtered by the pattern, not the empty-UA rule; `Mozilla/5.0` is counted
+  - New `server/src/clicks/bot-filter.ts`: exports `BOT_PATTERN` and `shouldRecordClick(req)`, the one decision point; `routes/redirect.ts` calls it instead of `req.method === "GET"` (lookup, 404, T14's 410 and the try/catch unchanged)
+  - Files (7): `bot-filter.ts` and `bot-filter.test.ts` (new), `routes/redirect.ts`, `redirect.test.ts` (2 approved fixture-only `User-Agent: Mozilla/5.0` lines, since supertest sends no User-Agent), `redirect.int.test.ts`, `docs/analytics-policy.md` (the rules and the exact pattern; a unit test checks the pattern appears there verbatim), `README.md` (click-recording sentence, "Implemented" bullet, planned follow-ups)
+  - No schema change, no migration, no new dependency
+  - Tests written first and shown red (the unit file failed to load without `bot-filter.js`; 5 filtered integration cases failed, 12 passed), then:
+    - unit: browser GET counted, HEAD not; `Purpose`/`Sec-Purpose: prefetch`, `prefetch;prerender` and `Prefetch` not counted; a browser GET with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document` still counted; missing and empty UA, curl, `Googlebot`, `facebookexternalhit`, `HeadlessChrome` not counted; `BOT_PATTERN` is exactly the approved pattern with the `i` flag
+    - integration: prefetch (both headers), missing UA, empty UA and curl each get 302 with the right `Location` and no `record()` call; HEAD records nothing; a browser GET records exactly one click for that link
+  - Verification, **reported by Claude**: focused unit 29/29 and integration 17/17; typecheck ✅, unit 504/504 ✅ (27 files), integration 110/110 ✅ (7 files), build ✅ (`server/dist/` removed afterwards), `git diff --check` clean
+  - Live check on `snapurl_dev`, **reported by Claude** (built server on port 5050; throwaway account `t15-live-check@example.com`; read-only queries with PostgreSQL 18's psql; counts read 2 s after each request, twice the 1 s flush interval):
+    - register → 201; create alias `t15-live` → 201; 0 click rows
+    - plain `curl -i` (UA `curl/8.7.1`) → 302 to the destination; still 0 click rows
+    - `curl -i -A "Mozilla/5.0"` → 302 to the destination; exactly 1 click row (UA `Mozilla/5.0`, no referrer)
+    - SIGINT → `Click buffer drained: written 1; dropped: full 0, after retries 0, deleted links 0, on shutdown 0.`, then `Database client disconnected.`; still 1 click row; port 5050 free
+    - afterwards: only Claude's own process stopped, `server/dist/` and temporary files removed; the account and its link kept; the T14 account and link untouched
+  - T15 commit: made by Claude after the developer's explicit approval, containing exactly the 7 reviewed files (170 insertions, 13 deletions). Not pushed.
+- Remaining tasks after T15, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - SHOULD: T16 redirect benchmark (installing `autocannon` needs approval)
+  - CONDITIONAL: T17 cache decision
+- Next: **T16** (redirect benchmark), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -416,6 +435,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - `snapurl_dev` also has the T12 live-check account `t12-live-check@example.com` with 1 link (code `t12-live-a`) and its 1 click (link `t12-live-b` was deleted in the P2003 check); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T13 live-check account `t13-live-check@example.com` with 31 links (code `pwksze1` with 22 clicks, plus 30 links from the rate-limit check; alias `t13-live` was deleted in the check); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T14 live-check account `t14-live-check@example.com` with 1 link (alias `t14-live`, expiring 2026-12-17T04:44:03.013Z) and its 2 clicks; the password was not kept; keep it for now (not to be deleted without approval)
+- `snapurl_dev` also has the T15 live-check account `t15-live-check@example.com` with 1 link (alias `t15-live`) and its 1 click (the browser-UA GET; the plain curl GET was not counted); the password was not kept; keep it for now (not to be deleted without approval)
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
