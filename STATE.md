@@ -8,7 +8,7 @@ Last updated: 2026-12-17 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T11 of T1–T17 done; T12 next |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T12 of T1–T17 done; T13 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -301,10 +301,35 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - `GET /api/health` 200 and `GET /api/health/db` 200 (one read-only query, so the pool had a connection to close), then SIGINT
   - logs in order: received SIGINT → HTTP server closed → click buffer drained with every counter 0 → database client disconnected; exit code 0; port 5050 free afterwards; no clicks written (nothing records them before T12); `server/dist/` removed
 - T11 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `362060f` has parent `33ed8f1`, contains exactly the 7 approved files (260 insertions, 27 deletions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T11.
-- Remaining tasks after T11, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks after T11 (historical record; superseded by the post-T12 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T12 record clicks, T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T12** (record clicks from the redirect into the buffer; HEAD requests are never counted), not started; waits for approval.
+- **T12** "feat(clicks): record redirect clicks through the buffer" (`a8dd198d27b6fcf371ea2aad875c2be9d4759403`): implemented, verified, live-checked and committed
+  - Files: new `src/clicks/click-event.ts`, `src/clicks/click-event.test.ts` and `docs/analytics-policy.md`; modified `src/routes/redirect.ts`, `src/app.ts`, `src/index.ts`, `src/routes/redirect.test.ts` and `src/routes/redirect.int.test.ts`, plus fixture-only edits to `src/app.test.ts`, `src/db/create-prisma.test.ts`, `src/routes/health.test.ts`, `src/routes/health-db.int.test.ts`, `src/routes/auth.int.test.ts` and `src/routes/links.int.test.ts`.
+  - `click-event.ts`: `referrerOrigin(header)` keeps only the origin of an `http:`/`https:` Referer (path, query and fragment discarded; anything else → null). `toClickEvent(linkId, req)` reads only the `User-Agent` (cut to 512 characters, null when missing) and `Referer` headers; `country` is null and `clickedAt` is `new Date()`. No IP is read.
+  - `redirect.ts`: the lookup selects `id` too. On a hit, only a `GET` calls `deps.clickBuffer.record(toClickEvent(link.id, req))`, then the 302 is sent; `record` is synchronous, so the redirect never waits for the database. **HEAD is redirected but never counted** (D8; Express routes HEAD to GET handlers, so the handler checks `req.method`). A throw from `record` (only an id failure can throw) is caught and logged as `Click not recorded (<describeError label>)`, and the redirect still succeeds. Unknown, reserved and malformed codes record nothing.
+  - `AppDeps` gains the required `clickBuffer: Pick<ClickBuffer, "record">` (D5); `index.ts` passes the buffer it already builds and starts. The 22 `createApp(...)` test calls pass a per-file no-op `TEST_CLICKS = { record: () => {} }` (no shared fixture helper).
+  - `index.ts` comments only: the buffer comment no longer says nothing records into it, and the stale post-start `"error"` comment ("Milestone 3 step 10 lifecycle work") now describes the behaviour (logged, exit code 1, server keeps running; stopping is left to SIGINT/SIGTERM). No behaviour change (developer chose T12 over T13 for this).
+  - `docs/analytics-policy.md`: what is stored per click, no IP, origin-only referrer, HEAD never counted, and that until T15 every other GET counts (curl, bots, prefetches included).
+  - Limits, as the policy states: counts are **best-effort, not guaranteed**. Clicks are written in background batches, so a row appears shortly after the redirect. Counted and logged losses: buffer full (`droppedFull`), failed after retries (`droppedAfterRetries`), link deleted before its clicks were written (`droppedMissingLink`), and clicks still held at the shutdown deadline (`droppedOnShutdown`, "potentially lost"). A crash or SIGKILL loses the held clicks uncounted. Counters live in memory and reset on restart.
+  - No dependency, schema change or migration.
+- T12 verification, **reported by Claude**:
+  - tests written first and reviewed red: `click-event.test.ts` failed to load (`Cannot find module './click-event.js'`); `redirect.test.ts` 3 failed of 12; `redirect.int.test.ts` 1 failed of 9 (no click row after `flush()`). The HEAD and "records nothing" cases passed while red, as expected; they guard against regressions.
+  - unit: `click-event.test.ts` 9 cases (origin kept with path, query and fragment stripped; non-default port kept; `ftp:`, garbage, empty and missing → null; exact event keys with no IP field and `country` null; UA cut to 512; missing UA and referrer → null). `redirect.test.ts` adds: GET records once with the link id, HEAD returns 302 without recording, a throwing `record` still gives 302 and the log line, and 404 or reserved codes record nothing.
+  - integration: one test with a real, unstarted `createClickBuffer` on `snapurl_test`: GET with a 600+ character UA and `Referer: https://news.example/path?x=1#frag` → 302 with no row yet → after `flush()`, exactly one row for that link id with referrer `https://news.example`, the UA cut to 512 and `country` null.
+  - the first typecheck failed on an untyped `vi.fn()` mock for `record` in `redirect.test.ts`; fixed in the test by typing it `vi.fn<(event: ClickEvent) => void>()`
+  - after implementation: focused 21/21 unit and 9/9 integration; typecheck ✅, unit 481/481 ✅ (26 files), integration 101/101 ✅ (7 files), build ✅ (`dist/clicks/click-event.js` present; `server/dist/` removed afterwards), `git diff --check` clean (new files checked separately)
+- T12 live check on `snapurl_dev`, **reported by Claude** (built server on port 5050; throwaway account `t12-live-check@example.com` with links `t12-live-a` and `t12-live-b`, a second link so the deleted one's cascade would not remove link A's evidence row):
+  - `GET /t12-live-a` with `-A "Mozilla/5.0" -e "https://news.example/path?x=1"` → 302 to the destination; 0 rows straight after the response, then after about 2 s exactly 1 row with referrer `https://news.example`, UA `Mozilla/5.0` and null country
+  - `HEAD /t12-live-a` (`curl -I`, same headers) → 302; still 1 row after 2 s
+  - SIGINT: `Click buffer drained: written 1; dropped: full 0, after retries 0, deleted links 0, on shutdown 0.`; exit code 0
+  - **real P2003** (first time against PostgreSQL rather than a fake client): restarted with a one-off `CLICK_FLUSH_INTERVAL_MS=60000` in the command's environment (`.env` not edited); `GET /t12-live-b` → 302 with no row yet; `DELETE /api/links/<id>` → 204; SIGINT → `Click buffer: dropped 1 clicks for deleted links (PrismaClientKnownRequestError: P2003)` and `Click buffer drained: written 0; dropped: full 0, after retries 0, deleted links 1, on shutdown 0.`; exit code 0; 0 rows for link B, link A's row kept
+  - afterwards: only Claude's own processes were stopped, port 5050 free, `server/dist/` removed; the throwaway account kept (developer instruction)
+- T12 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `a8dd198` has parent `f232d45`, contains exactly the 14 approved files (258 insertions, 30 deletions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T12.
+- Remaining tasks after T12, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T13** (MUST closure: README docs, `STATE.md`, full manual check, review), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -330,6 +355,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - `snapurl_dev` also has the T6 EXPLAIN account `t6-explain@example.com` (cannot log in) and its 1,000 links; keep them for now (not to be deleted without approval)
 - `snapurl_dev` also has the T7 live-check accounts: `t7-live-check@example.com` with 1 link (code `qkjihb2`, from the invalid first attempt) and `t7-live-check-2@example.com` with no links; neither password was kept; keep them for now (not to be deleted without approval)
 - `snapurl_dev` also has the T8 live-check account `t8-live-check@example.com` with no links (its test link was deleted); the password was not kept; keep it for now (not to be deleted without approval)
+- `snapurl_dev` also has the T12 live-check account `t12-live-check@example.com` with 1 link (code `t12-live-a`) and its 1 click (link `t12-live-b` was deleted in the P2003 check); the password was not kept; keep it for now (not to be deleted without approval)
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
