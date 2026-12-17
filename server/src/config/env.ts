@@ -53,6 +53,18 @@ function bareHttpOrigin() {
   );
 }
 
+// A positive whole number with a default; an empty value counts as unset.
+function positiveInteger(defaultValue: number) {
+  return z.preprocess(
+    emptyToUndefined,
+    z.coerce
+      .number({ error: POSITIVE_INTEGER_RULE })
+      .int({ error: POSITIVE_INTEGER_RULE })
+      .min(1, { error: POSITIVE_INTEGER_RULE })
+      .default(defaultValue),
+  );
+}
+
 // The variables the Prisma CLI and the database test setup need. Nothing else
 // may be required here: these files are read by `prisma generate` (on install),
 // the migrate commands and the integration test setup.
@@ -108,6 +120,11 @@ const envSchema = databaseEnvSchema
         .min(1, { error: POSITIVE_INTEGER_RULE })
         .default(30),
     ),
+    // Click buffer (Milestone 3, M5, D3).
+    CLICK_BUFFER_MAX: positiveInteger(10_000),
+    CLICK_FLUSH_INTERVAL_MS: positiveInteger(1_000),
+    CLICK_FLUSH_MAX_BATCH: positiveInteger(500),
+    CLICK_FLUSH_MAX_ATTEMPTS: positiveInteger(3),
   })
   // Both origins depend on NODE_ENV: required in production, a local default elsewhere.
   .superRefine((env, ctx) => {

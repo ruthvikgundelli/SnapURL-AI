@@ -28,6 +28,10 @@ describe("parseEnv", () => {
       APP_ORIGIN: "http://localhost:5173",
       PUBLIC_BASE_URL: "http://localhost:5050",
       LINK_CREATE_LIMIT_PER_MINUTE: 30,
+      CLICK_BUFFER_MAX: 10_000,
+      CLICK_FLUSH_INTERVAL_MS: 1_000,
+      CLICK_FLUSH_MAX_BATCH: 500,
+      CLICK_FLUSH_MAX_ATTEMPTS: 3,
     });
   });
 
@@ -230,6 +234,28 @@ describe("parseEnv: LINK_CREATE_LIMIT_PER_MINUTE", () => {
   it.each(["0", "-1", "1.5", "abc"])("rejects LINK_CREATE_LIMIT_PER_MINUTE=%s (must be a positive integer)", (value) => {
     const error = expectInvalid({ ...APP_ENV, LINK_CREATE_LIMIT_PER_MINUTE: value });
     expect(error.issues.some((issue) => issue.startsWith("LINK_CREATE_LIMIT_PER_MINUTE:"))).toBe(true);
+  });
+});
+
+// Click buffer settings (Milestone 3, M5, D3): positive whole numbers with defaults.
+describe.each([
+  ["CLICK_BUFFER_MAX", 10_000],
+  ["CLICK_FLUSH_INTERVAL_MS", 1_000],
+  ["CLICK_FLUSH_MAX_BATCH", 500],
+  ["CLICK_FLUSH_MAX_ATTEMPTS", 3],
+] as const)("parseEnv: %s", (name, defaultValue) => {
+  it(`defaults to ${defaultValue}, including when empty`, () => {
+    expect(parseEnv(APP_ENV)[name]).toBe(defaultValue);
+    expect(parseEnv({ ...APP_ENV, [name]: "" })[name]).toBe(defaultValue);
+  });
+
+  it("parses a positive integer", () => {
+    expect(parseEnv({ ...APP_ENV, [name]: "7" })[name]).toBe(7);
+  });
+
+  it.each(["0", "-1", "1.5", "abc"])(`rejects ${name}=%s (must be a positive integer)`, (value) => {
+    const error = expectInvalid({ ...APP_ENV, [name]: value });
+    expect(error.issues.some((issue) => issue.startsWith(`${name}:`))).toBe(true);
   });
 });
 
