@@ -390,13 +390,13 @@ Before each run, the integration setup applies any pending migrations to `snapur
 
 - Link expiry: an optional `expiresAt` on create and `PATCH`; an expired link answers `410 Gone` and is not counted.
 - Click filtering: prefetch requests, a missing or empty `User-Agent`, and recognized bots (including plain curl) are redirected but not counted.
+- A PostgreSQL-only redirect benchmark, with results in [docs/benchmarks.md](docs/benchmarks.md). Based on it, no redirect cache was added.
 
 ### Planned milestones
 
 None of the following features exist yet.
 
-3. **Milestone 3 follow-ups:** a redirect benchmark, followed by a decision on whether a cache is needed.
-4. **Analytics:** click statistics and charts with Recharts.
+4. **Analytics (next):** click statistics and charts with Recharts.
 5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
 6. **Public link profiles.**
 7. **Deployment:** Vercel and Railway (subject to verification).
