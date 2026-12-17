@@ -1,16 +1,20 @@
 import type { Request } from "express";
 import type { ClickEvent } from "./click-buffer.js";
 
-// Matches the clicks.user_agent column, VarChar(512).
+// Match the clicks columns: user_agent VarChar(512), referrer VarChar(2048).
+// A longer value would make PostgreSQL reject the whole batch insert.
 const MAX_USER_AGENT_LENGTH = 512;
+const MAX_REFERRER_LENGTH = 2048;
 
 // The origin (scheme://host[:port]) of an http(s) Referer, else null. The path,
-// query and fragment can carry personal data, so they are never stored.
+// query and fragment can carry personal data, so they are never stored. An origin
+// too long for the column is also null.
 export function referrerOrigin(header: string | undefined): string | null {
   if (!header) return null;
   try {
     const url = new URL(header);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : null;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.origin.length <= MAX_REFERRER_LENGTH ? url.origin : null;
   } catch {
     return null; // not a valid absolute URL
   }
