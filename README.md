@@ -37,16 +37,22 @@ SnapURL-AI/
 │   │   ├── app.ts          Builds the Express app (mounts /api once, 404 and error handling)
 │   │   ├── index.ts        Validates the environment, starts the server, shuts down cleanly
 │   │   ├── auth/           Passwords, session tokens and cookies, request schemas, auth service, requireAuth
+│   │   ├── clicks/         Click events and the bounded in-memory click buffer
 │   │   ├── config/         Zod environment validation and env-file selection for Prisma
 │   │   ├── db/             Prisma client factory
-│   │   ├── routes/         API router (CSRF guard, health, /api/auth), reserved paths, route registry
-│   │   ├── security/       CSRF (Origin) guard
+│   │   ├── errors/         Safe error labels for logs (describeError)
+│   │   ├── lib/            UUIDv7 generator
+│   │   ├── lifecycle/      Bounded graceful shutdown
+│   │   ├── links/          Short codes and aliases, link request schemas, link service, list cursors
+│   │   ├── routes/         API router (CSRF guard, health, /api/auth, /api/links), redirect, reserved paths, route registry
+│   │   ├── security/       CSRF (Origin) guard and rate limiter
 │   │   └── generated/      Generated Prisma client (not committed; rebuilt on npm install)
 │   ├── test/               Test-database safety helpers and integration test setup
 │   ├── prisma.config.ts    Prisma CLI configuration
 │   ├── vitest.config.ts    Unit test configuration
 │   ├── vitest.integration.config.ts  Integration test configuration (snapurl_test only)
 │   └── .env.example        Server environment variable template
+├── docs/                   Milestone requirements and the click analytics policy
 ├── CLAUDE.md               Project rules and engineering guidelines
 └── .env.example            Full list of environment variables planned for the project
 ```
@@ -149,6 +155,27 @@ Prisma reads the connection URL **only** from the file these scripts name (`.env
   PRISMA_ENV_FILE=.env npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script --exit-code
   ```
 
+## Environment variables
+
+The server validates these at startup from `server/.env` (template: `server/.env.example`). Invalid values stop the server with a message that names the variable but never prints its value. An empty value (`NAME=`) counts as unset: an optional variable then takes its default, while an empty `DATABASE_URL` or `JWT_SECRET`, or an empty `APP_ORIGIN` or `PUBLIC_BASE_URL` when `NODE_ENV=production`, stops the server as missing.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `NODE_ENV` | no | `development` | `development`, `test` or `production` |
+| `PORT` | no | `5050` | HTTP port |
+| `DATABASE_URL` | **yes** | none | PostgreSQL connection URL (contains the password; never commit it) |
+| `JWT_SECRET` | **yes** | none | Signs session tokens; at least 43 characters |
+| `APP_ORIGIN` | in production | `http://localhost:5173` | The browser origin allowed by the CSRF guard |
+| `PUBLIC_BASE_URL` | in production | `http://localhost:5050` | The origin short links are served from, used to build `shortUrl` |
+| `LINK_CREATE_LIMIT_PER_MINUTE` | no | `30` | Link creations allowed per user per minute |
+| `CLICK_BUFFER_MAX` | no | `10000` | Most clicks held in memory before new ones are dropped |
+| `CLICK_FLUSH_INTERVAL_MS` | no | `1000` | How often buffered clicks are written |
+| `CLICK_FLUSH_MAX_BATCH` | no | `500` | Most clicks written in one insert; a full batch is written at once |
+| `CLICK_FLUSH_MAX_ATTEMPTS` | no | `3` | Failed write attempts before a batch of clicks is dropped |
+| `SHUTDOWN_TIMEOUT_MS` | no | `10000` | One deadline for finishing requests, writing buffered clicks and disconnecting on shutdown |
+
+The numeric settings must be positive whole numbers. The root `.env.example` also lists variables planned for later milestones.
+
 ## Running locally
 
 Run the backend and frontend in two separate terminals. Start the backend first so the frontend can reach it.
@@ -223,6 +250,52 @@ curl -i -b /tmp/snapurl-session.jar -c /tmp/snapurl-session.jar -H 'Origin: http
 ```
 
 Log in later with the same body at `/api/auth/login`. The jar lives in `/tmp`, outside the repository, so it can never be committed; to try a second session (for example, to see logout revoke it too), log in with `-c /tmp/snapurl-session-2.jar`. Delete the jar files afterwards, because they contain session tokens.
+
+## Links and redirects
+
+Logged-in users create and manage short links under `/api/links`. Every route needs the session cookie (otherwise `401`), and `POST`, `PATCH` and `DELETE` need the `Origin` header described in [Authentication](#authentication) (otherwise `403`).
+
+| Endpoint | Request | Success | Expected failures |
+|---|---|---|---|
+| `POST /api/links` | `{ "url", "alias"? }` | `201` with the link | `400` invalid body, `409` `"This alias is already taken"`, `429` too many creations |
+| `GET /api/links` | query `limit`? (1–100, default 20), `cursor`? | `200` `{ "links", "nextCursor" }` | `400` invalid query or cursor |
+| `GET /api/links/:id` | none | `200` with the link | `404` `"Link not found"` |
+| `PATCH /api/links/:id` | `{ "url" }` | `200` with the updated link | `400` invalid body, `404` `"Link not found"` |
+| `DELETE /api/links/:id` | none | `204` | `404` `"Link not found"` |
+
+- **A link** is `{ "id", "code", "shortUrl", "originalUrl", "expiresAt", "createdAt" }`. `shortUrl` is `PUBLIC_BASE_URL` followed by `/` and the code. `expiresAt` is always `null` for now.
+- **Destination URL:** an absolute `http://` or `https://` URL of at most 2048 characters, without spaces or control characters, and not on SnapURL's own hostname (that would redirect to another short link or loop). It is stored exactly as submitted, after trimming.
+- **Codes:** without an alias, the server generates a random 7-character code of lowercase letters and digits. An alias is 3 to 32 characters of letters, digits and hyphens, cannot start or end with a hyphen, is stored lowercase, and cannot be a reserved word (`api`, `login`, `dashboard` and others listed in `server/src/routes/reserved-paths.ts`). The code never changes: `PATCH` accepts only `url`. Unknown fields are rejected.
+- **Ownership:** users only see and change their own links. A malformed id, a missing link and another user's link all return the same `404`.
+- **Listing** returns the newest links first. When `nextCursor` is not `null`, pass it as `cursor` to get the next page; treat it as an opaque value.
+- **Creation limit:** `LINK_CREATE_LIMIT_PER_MINUTE` (default 30) per user per minute, counted before the body is validated. Over the limit the response is `429` with a `Retry-After` header. Like the auth limits, counts live in the server's memory.
+- **Deleting a link** also deletes its recorded clicks, and **frees its code**: anyone can then create a link with the same alias, and the old short URL then leads to the new link's destination.
+
+### The redirect
+
+`GET /:code` at the site root (for example `http://localhost:5050/my-alias`) looks the code up in any letter case and answers `302 Found` with the destination in `Location`. It uses `302` rather than `301` (which is cacheable by default, and browsers often keep it for a long time) and sends no `Cache-Control`, `Expires` or `ETag` header, so the redirect is not cacheable by default and clients normally ask the server again on each visit. The server reads PostgreSQL on every request and has no cache of its own, so an edit or delete applies to the next request that reaches it.
+
+- A valid code with no link: `404` `{"error":"Short link not found"}`.
+- Reserved words and malformed codes are not looked up; they fall through to the normal `404`, so a short link can never hide an application route.
+- `HEAD` requests get the same redirect.
+
+### Click recording
+
+Each `GET` redirect records one click: the time, the `User-Agent` (cut to 512 characters) and the referrer's origin only (for example `https://news.example`). **No IP address is stored.** `HEAD` requests are never counted. Until click filtering arrives (Milestone 3 T15), every other `GET` counts, including curl and bots.
+
+The redirect never waits for the database: clicks go into a bounded in-memory buffer that writes them in batches in the background, so a click appears in `clicks` shortly after the redirect. On shutdown the server writes what it can within `SHUTDOWN_TIMEOUT_MS`. Counts are best-effort: clicks can be dropped when the buffer is full, after repeated write failures, when the link was deleted first, at the shutdown deadline, or in a crash. [docs/analytics-policy.md](docs/analytics-policy.md) describes exactly what is stored and when clicks can be lost.
+
+**Trying it with curl** (after registering as in [Authentication](#authentication), with the same cookie jar). A browser `User-Agent` is set so the visit looks like a real click:
+
+```bash
+curl -i -b /tmp/snapurl-session.jar -H 'Origin: http://localhost:5173' -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/","alias":"my-demo"}' \
+  http://localhost:5050/api/links
+```
+
+```bash
+curl -i -A 'Mozilla/5.0' http://localhost:5050/my-demo
+```
 
 ## Available scripts
 
@@ -300,11 +373,22 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - In-memory rate limits on registration and login (per client address, and per email for login).
 - Unit tests, and integration tests against `snapurl_test` for the auth service and endpoints.
 
+### Implemented (Milestone 3: links, redirects and click recording, required scope)
+
+- Link creation with random codes or custom aliases, owner-only listing with cursor pagination, viewing, changing the destination, and deleting, described in [Links and redirects](#links-and-redirects).
+- A per-user rate limit on link creation.
+- The public `GET /:code` redirect, read from PostgreSQL on every visit, with reserved paths kept in one list shared by the route registry and the alias rules.
+- Click recording through a bounded in-memory buffer with batched background writes, retries, and counted drops; HEAD requests are never counted; no IP addresses are stored ([docs/analytics-policy.md](docs/analytics-policy.md)).
+- Click ids are UUIDv7, from a small built-in generator.
+- Shutdown bounded by one deadline (`SHUTDOWN_TIMEOUT_MS`): finish requests, write buffered clicks, then disconnect from the database. A second Ctrl+C is ignored.
+- A migration adding `links.expires_at` (not used yet), an index for listing a user's newest links, and millisecond precision for `links.created_at`.
+- Unit tests, and integration tests against `snapurl_test` for the links endpoints, the redirect and click recording.
+
 ### Planned milestones
 
 None of the following features exist yet.
 
-3. **Links:** create and manage short URLs, fast redirects and click tracking.
+3. **Milestone 3 follow-ups:** link expiry (`410 Gone`), click filtering (prefetch, missing User-Agent, bots), and a redirect benchmark, followed by a decision on whether a cache is needed.
 4. **Analytics:** click statistics and charts with Recharts.
 5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
 6. **Public link profiles.**
