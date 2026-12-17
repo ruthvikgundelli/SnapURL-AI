@@ -8,7 +8,7 @@ Last updated: 2026-12-17 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T9 of T1–T17 done; T10 next |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T10 of T1–T17 done; T11 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -263,10 +263,29 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - after implementation: focused 19/19; typecheck ✅, unit 399/399 ✅ (23 files), integration 100/100 ✅ (7 files), build ✅ (`dist/lib/uuidv7.js` present, test file not built; `server/dist/` removed afterwards), `git diff --check` clean
 - T9 live check: none, by plan. The helper is pure (no endpoint, no database effect), so the unit tests are its full verification.
 - T9 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `644f6df` has parent `4f952a3`, contains exactly the 2 approved files (122 insertions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T9.
-- Remaining tasks after T9, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks after T9 (historical record; superseded by the post-T10 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T10 click buffer, T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T10** (click buffer, not wired into the redirect yet), not started; waits for approval.
+- **T10** "feat(clicks): add a bounded in-memory click buffer" (`0d36b2eb59099af0fe433f80711525d1f0517499`): implemented, verified and committed
+  - Files: new `src/clicks/click-buffer.ts` and `src/clicks/click-buffer.test.ts` (new `src/clicks/` folder); modified `src/config/env.ts`, `src/config/env.test.ts`, `server/.env.example` and the root `.env.example`.
+  - `createClickBuffer(options)` returns `start`, `record`, `flush`, `drain(deadline)` and `stats`. Not used yet: T11 starts and drains it, T12 has the redirect call `record`.
+  - New optional environment variables (positive whole numbers, empty means the default): `CLICK_BUFFER_MAX=10000`, `CLICK_FLUSH_INTERVAL_MS=1000`, `CLICK_FLUSH_MAX_BATCH=500`, `CLICK_FLUSH_MAX_ATTEMPTS=3` (D3). A local `positiveInteger(default)` helper in `env.ts`; `LINK_CREATE_LIMIT_PER_MINUTE` unchanged.
+  - Bounded: at most `CLICK_BUFFER_MAX` clicks held (queued, retrying or being written); beyond that a new click is dropped and counted. `record` is synchronous and gives each click a `uuidv7` id on entry; an id failure propagates and nothing is accepted.
+  - Batched: one `createMany` at a time, up to `CLICK_FLUSH_MAX_BATCH` rows, on the interval timer or as soon as a full batch is queued; after a successful write, a waiting full batch is written at once.
+  - Retries: a failed batch is retried with the same ids on the next tick (at once during `drain`), then dropped after `CLICK_FLUSH_MAX_ATTEMPTS` failed tries. Duplicate-safe: every insert uses `skipDuplicates: true`, and `written` counts the batch length, so a retry after a lost acknowledgement counts once.
+  - Deleted links (added after code review, developer's choice): a P2003 foreign-key failure triggers one lookup of the batch's links; clicks of deleted links are dropped into a separate `droppedMissingLink` counter and the rest are retried with the same ids, without spending an attempt. Other errors, or a failed lookup, take the normal retry.
+  - Drain: `drain(deadline)` stops the timer and writes until nothing is held or the deadline passes; whatever remains counts once as `droppedOnShutdown` ("potentially lost"), and a write that settles later changes no counter.
+  - Logs hold counts and `describeError` labels only, never click contents. No dependency, schema change or migration.
+- T10 verification, **reported by Claude**:
+  - tests written first and reviewed red, in two rounds (the buffer suite, then the deleted-link tests)
+  - after implementation: focused 113/113 (buffer 35, env 78); typecheck ✅, unit 458/458 ✅ (24 files), integration 100/100 ✅ (7 files), build ✅ (`dist/clicks/click-buffer.js` present; `server/dist/` removed afterwards), `git diff --check` clean
+  - the deleted-link path is covered by unit tests with a fake Prisma client only; a real P2003 on a `clicks` insert is not yet observed (T12's live check is the natural place)
+- T10 live check: none. Nothing calls the buffer until T11 and T12.
+- T10 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `0d36b2e` has parent `ec3e26d`, contains exactly the 6 approved files (1009 insertions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T10.
+- Remaining tasks after T10, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T11** (bounded graceful shutdown integration: start the buffer and drain it on shutdown), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
