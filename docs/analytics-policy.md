@@ -21,6 +21,7 @@ A click is recorded when a `GET /:code` request finds a link and is redirected w
 ## What is not counted
 - **`HEAD` requests are redirected but never counted.** Express sends `HEAD` to the same handler as `GET`, so the redirect checks `req.method`.
 - Reserved paths, malformed codes and unknown codes (404) are not counted.
+- **Expired links are not counted.** A link whose `expiresAt` is now or earlier answers `410 Gone` before any click is recorded.
 - **Until click filtering is added (Milestone 3 T15), every other `GET` is counted.** That includes requests from curl, bots, link-preview crawlers and browser prefetches.
 
 ## Counts are best-effort

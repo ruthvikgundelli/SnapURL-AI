@@ -1,6 +1,6 @@
 import { Prisma, type Link, type PrismaClient } from "../generated/prisma/client.js";
 import { encodeCursor, type Cursor } from "./cursor.js";
-import type { CreateLinkInput } from "./link-schemas.js";
+import type { CreateLinkInput, UpdateLinkInput } from "./link-schemas.js";
 import { generateShortCode } from "./short-code.js";
 
 // Business logic for links. Routes handle HTTP; this module handles the database.
@@ -33,7 +33,7 @@ const isUniqueViolation = (error: unknown) =>
 // lookup before inserting: the unique index decides, even for simultaneous requests.
 export async function createLink(prisma: PrismaClient, userId: string, input: CreateLinkInput): Promise<Link> {
   const insert = (shortCode: string) =>
-    prisma.link.create({ data: { userId, shortCode, originalUrl: input.url } });
+    prisma.link.create({ data: { userId, shortCode, originalUrl: input.url, expiresAt: input.expiresAt } });
 
   if (input.alias !== undefined) {
     try {
@@ -89,10 +89,17 @@ export function getLink(prisma: PrismaClient, userId: string, id: string): Promi
   return prisma.link.findFirst({ where: { id, userId } });
 }
 
-// Only originalUrl is written: the short code never changes. Then re-read, which
-// is null if the link was deleted in between.
-export async function updateLinkUrl(prisma: PrismaClient, userId: string, id: string, url: string): Promise<Link | null> {
-  const { count } = await prisma.link.updateMany({ where: { id, userId }, data: { originalUrl: url } });
+// Writes only the fields given (Prisma skips undefined; a null expiresAt clears
+// it). The short code never changes. Then re-read, which is null if the link
+// was deleted in between.
+export async function updateLink(
+  prisma: PrismaClient,
+  userId: string,
+  id: string,
+  changes: UpdateLinkInput,
+): Promise<Link | null> {
+  const data = { originalUrl: changes.url, expiresAt: changes.expiresAt };
+  const { count } = await prisma.link.updateMany({ where: { id, userId }, data });
   if (count === 0) return null;
   return getLink(prisma, userId, id);
 }

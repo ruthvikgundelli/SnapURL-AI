@@ -44,7 +44,7 @@ describe("GET /:code (fake Prisma)", () => {
     },
   );
 
-  it("looks the code up in lowercase, selecting only the id and destination", async () => {
+  it("looks the code up in lowercase, selecting only the id, destination and expiry", async () => {
     findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x" });
 
     await request(app).get("/AbC1234");
@@ -52,7 +52,7 @@ describe("GET /:code (fake Prisma)", () => {
     expect(findUnique).toHaveBeenCalledTimes(1);
     expect(findUnique).toHaveBeenCalledWith({
       where: { shortCode: "abc1234" },
-      select: { id: true, originalUrl: true },
+      select: { id: true, originalUrl: true, expiresAt: true },
     });
   });
 
@@ -75,14 +75,39 @@ describe("GET /:code (fake Prisma)", () => {
     expect(record).not.toHaveBeenCalled();
   });
 
-  it("records one click for a GET, with the link id", async () => {
-    findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x" });
+  it("records one click for a GET, with the link id (a link without expiry)", async () => {
+    findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x", expiresAt: null });
 
     const res = await request(app).get("/abc1234").set("User-Agent", "Mozilla/5.0");
 
     expect(res.status).toBe(302);
     expect(record).toHaveBeenCalledTimes(1);
     expect(record.mock.calls[0]?.[0]).toMatchObject({ linkId: "link-1", userAgent: "Mozilla/5.0" });
+  });
+
+  it("redirects a link whose expiry is still in the future, and records the click", async () => {
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x", expiresAt });
+
+    const res = await request(app).get("/abc1234");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/x");
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  // S1: expired when expiresAt <= now. 410, never cached (D11), and no click.
+  it("answers an expired link with 410, no-store and no click", async () => {
+    const expiresAt = new Date(Date.now() - 1000);
+    findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x", expiresAt });
+
+    const res = await request(app).get("/abc1234");
+
+    expect(res.status).toBe(410);
+    expect(res.body).toEqual({ error: "Short link has expired" });
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.headers.location).toBeUndefined();
+    expect(record).not.toHaveBeenCalled();
   });
 
   // Express routes HEAD to GET handlers; HEAD is redirected but never counted (D8).

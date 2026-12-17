@@ -9,6 +9,10 @@ const issuesOf = (input: unknown) =>
   body.safeParse(input).error?.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })) ?? [];
 const failedPaths = (input: unknown) => issuesOf(input).map((issue) => issue.path);
 
+// Expiry times relative to now (S1): must be in the future when validated.
+const inOneHour = () => new Date(Date.now() + 60 * 60 * 1000).toISOString();
+const oneSecondAgo = () => new Date(Date.now() - 1000).toISOString();
+
 describe("createLinkBody", () => {
   // The URL is validated with the URL parser but stored exactly as submitted:
   // no lowercasing, no added "/", no re-encoding.
@@ -98,10 +102,24 @@ describe("createLinkBody", () => {
     expect(body.parse({ url: "https://example.com/" })).not.toHaveProperty("alias");
   });
 
-  // Expiry arrives in T14; until then an unknown key is refused, not ignored.
-  it("rejects unknown keys, including expiresAt", () => {
-    expect(failedPaths({ url: "https://example.com/", expiresAt: "2030-01-01T00:00:00Z" })).toEqual([""]);
+  it("rejects unknown keys", () => {
+    expect(failedPaths({ url: "https://example.com/", code: "abc1234" })).toEqual([""]);
   });
+
+  it("accepts a future expiresAt with an explicit offset, as a Date", () => {
+    const expiresAt = inOneHour();
+    expect(body.parse({ url: "https://example.com/", expiresAt }).expiresAt).toEqual(new Date(expiresAt));
+    const withOffset = body.parse({ url: "https://example.com/", expiresAt: "2999-01-01T10:00:00+05:30" });
+    expect(withOffset.expiresAt?.toISOString()).toBe("2999-01-01T04:30:00.000Z");
+  });
+
+  // D12: a time without Z or an offset is ambiguous, so it is refused.
+  it.each([["a past time", oneSecondAgo()], ["no offset", "2999-01-01T10:00:00"], ["not a date", "tomorrow"]])(
+    "rejects an expiresAt with %s",
+    (_label, expiresAt) => {
+      expect(failedPaths({ url: "https://example.com/", expiresAt })).toEqual(["expiresAt"]);
+    },
+  );
 
   it("reports every invalid field at once without echoing submitted values", () => {
     const result = issuesOf({ url: "javascript:steal()", alias: "Bad.Alias!" });
@@ -146,7 +164,7 @@ describe("listQuery", () => {
   });
 });
 
-// Body of PATCH /api/links/:id: only url, with exactly the creation rules.
+// Body of PATCH /api/links/:id: url and/or expiresAt (D9), with the creation rules.
 // Built inside each test, so the rest of the file still runs before T7 exists.
 describe("updateLinkBody", () => {
   const update = () => updateLinkBody(PUBLIC_BASE_URL);
@@ -159,15 +177,25 @@ describe("updateLinkBody", () => {
     expect(update().parse({ url: "  https://Example.com/New?x=1  " })).toEqual({ url: "https://Example.com/New?x=1" });
   });
 
-  it("requires url", () => {
-    expect(updateIssues({})).toEqual([{ path: "url", message: "URL is required" }]);
+  it("requires url or expiresAt", () => {
+    expect(updateIssues({})).toEqual([{ path: "", message: "Provide url or expiresAt" }]);
   });
 
-  // The short code never changes, and expiry arrives with S1 (T14).
+  // D9: expiry alone can be changed; null removes it.
+  it("accepts expiresAt alone, as a future time or null", () => {
+    const expiresAt = inOneHour();
+    expect(update().parse({ expiresAt })).toEqual({ expiresAt: new Date(expiresAt) });
+    expect(update().parse({ expiresAt: null })).toEqual({ expiresAt: null });
+  });
+
+  it("rejects a past expiresAt", () => {
+    expect(updateIssues({ expiresAt: oneSecondAgo() }).map((issue) => issue.path)).toEqual(["expiresAt"]);
+  });
+
+  // The short code never changes.
   it.each([
     ["alias", { url: "https://example.com/", alias: "new-alias" }],
     ["code", { url: "https://example.com/", code: "abc1234" }],
-    ["expiresAt", { url: "https://example.com/", expiresAt: "2030-01-01T00:00:00Z" }],
   ])("rejects the unknown key %s", (_label, input) => {
     expect(updateIssues(input).map((issue) => issue.path)).toEqual([""]);
   });

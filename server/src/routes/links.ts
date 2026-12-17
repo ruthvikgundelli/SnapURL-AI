@@ -10,7 +10,7 @@ import {
   getLink,
   listLinks,
   toLinkResponse,
-  updateLinkUrl,
+  updateLink,
 } from "../links/link-service.js";
 import { createRateLimiter, sendTooManyRequests } from "../security/rate-limiter.js";
 import { sendInvalidBody, sendInvalidQuery } from "./validation-error.js";
@@ -80,7 +80,7 @@ export function createLinksRouter(deps: AppDeps): Router {
     if (!linkIdParam.safeParse(req.params.id).success) return sendLinkNotFound(res);
     const parsed = updateBody.safeParse(req.body);
     if (!parsed.success) return sendInvalidBody(res, parsed.error);
-    const link = await updateLinkUrl(deps.prisma, req.user!.id, req.params.id, parsed.data.url);
+    const link = await updateLink(deps.prisma, req.user!.id, req.params.id, parsed.data);
     if (link === null) return sendLinkNotFound(res);
     res.json(toLinkResponse(link, publicBaseUrl));
   });

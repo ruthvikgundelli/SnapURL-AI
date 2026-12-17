@@ -155,6 +155,46 @@ describe("GET /:code redirect (real snapurl_test database)", () => {
     expect(afterDelete.body).toEqual(NOT_FOUND);
   });
 
+  // The API refuses past expiry times, so the expired link is set up directly in
+  // the database. The real buffer, flushed by hand, shows no click was recorded.
+  it("answers an expired link with 410 and records no click; a PATCH extending it redirects again", async () => {
+    const link = await createLink({ url: "https://example.com/expiring" });
+    const pastExpiry = new Date(Date.now() - 1000);
+    await prisma.link.update({ where: { id: link.id }, data: { expiresAt: pastExpiry } });
+    const clickBuffer = createClickBuffer({
+      prisma,
+      maxHeld: 100,
+      flushIntervalMs: 60_000,
+      maxBatch: 100,
+      maxAttempts: 1,
+      log: () => {},
+    });
+    const recordingApp = createApp({ prisma, auth: AUTH, links: LINKS, clickBuffer });
+
+    const expired = await request(recordingApp).get(`/${link.code}`).set("User-Agent", "Mozilla/5.0");
+    expect(expired.status).toBe(410);
+    expect(expired.body).toEqual({ error: "Short link has expired" });
+    await clickBuffer.flush();
+    expect(await prisma.click.count({ where: { linkId: link.id } })).toBe(0);
+
+    // S1: an expired link is still listed for its owner, with its expiry.
+    const list = await request(app).get("/api/links").set("Cookie", alice.cookie);
+    expect(list.status).toBe(200);
+    const listed = list.body.links.find((item: { id: string }) => item.id === link.id);
+    expect(listed?.expiresAt).toBe(pastExpiry.toISOString());
+
+    const extended = await request(app)
+      .patch(`/api/links/${link.id}`)
+      .set("Origin", APP_ORIGIN)
+      .set("Cookie", alice.cookie)
+      .send({ expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString() });
+    expect(extended.status).toBe(200);
+
+    const afterExtend = await request(app).get(`/${link.code}`);
+    expect(afterExtend.status).toBe(302);
+    expect(afterExtend.headers.location).toBe("https://example.com/expiring");
+  });
+
   // Express routes HEAD to GET handlers.
   it("answers HEAD with 302 and the same Location", async () => {
     const link = await createLink({ url: "https://example.com/head" });

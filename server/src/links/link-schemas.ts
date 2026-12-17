@@ -29,23 +29,43 @@ function destinationUrl(publicBaseUrl: string) {
     });
 }
 
-// Body of POST /api/links. .strict() rejects unknown keys (expiresAt arrives in T14).
+// An expiry time (S1): an ISO 8601 date-time with Z or an explicit offset (D12;
+// without one the instant would be ambiguous), in the future when validated.
+// The redirect treats a link as expired once expiresAt <= now.
+const futureDateTime = z.iso
+  .datetime({ offset: true, error: "expiresAt must be an ISO date-time with Z or an offset" })
+  .transform((value) => new Date(value))
+  .refine((date) => date.getTime() > Date.now(), { error: "expiresAt must be in the future" });
+
+// Body of POST /api/links. .strict() rejects unknown keys.
 export function createLinkBody(publicBaseUrl: string) {
   return z
     .object({
       url: destinationUrl(publicBaseUrl),
       alias: aliasSchema.optional(),
+      expiresAt: futureDateTime.optional(),
     })
     .strict();
 }
 
 export type CreateLinkInput = z.infer<ReturnType<typeof createLinkBody>>;
 
-// Body of PATCH /api/links/:id: only the destination URL, with the creation
-// rules. .strict() refuses anything else, so the code or alias never changes.
+// Body of PATCH /api/links/:id: the destination URL and/or the expiry (D9), with
+// the creation rules; null removes the expiry. .strict() refuses anything else,
+// so the code or alias never changes.
 export function updateLinkBody(publicBaseUrl: string) {
-  return z.object({ url: destinationUrl(publicBaseUrl) }).strict();
+  return z
+    .object({
+      url: destinationUrl(publicBaseUrl).optional(),
+      expiresAt: futureDateTime.nullable().optional(),
+    })
+    .strict()
+    .refine((body) => body.url !== undefined || body.expiresAt !== undefined, {
+      error: "Provide url or expiresAt",
+    });
 }
+
+export type UpdateLinkInput = z.infer<ReturnType<typeof updateLinkBody>>;
 
 // The :id route parameter. Checked before any query, because PostgreSQL rejects
 // a malformed uuid with an error; the route answers it with 404 (D4).

@@ -7,9 +7,11 @@ import { isLookupableCode } from "../links/short-code.js";
 // The public redirect GET /:code (M4). createApp mounts it without a path, after
 // /api and before the 404 handler. Every visit reads PostgreSQL by the unique
 // short_code (no cache), so an edit or delete applies on the next visit. 302,
-// not 301, so browsers don't cache the redirect. Express also routes HEAD here.
+// not 301, and no caching headers, so the redirect is not cacheable by default
+// and clients normally ask again on each visit. Express also routes HEAD here.
 // A GET hands one click to the buffer synchronously; the 302 never waits for
-// the database (the buffer writes in the background).
+// the database (the buffer writes in the background). An expired link (S1) gets
+// 410 and is never counted.
 export function createRedirectRouter(deps: AppDeps): Router {
   const router = Router();
 
@@ -19,8 +21,17 @@ export function createRedirectRouter(deps: AppDeps): Router {
     const shortCode = req.params.code.toLowerCase();
     if (!isLookupableCode(shortCode)) return next();
 
-    const link = await deps.prisma.link.findUnique({ where: { shortCode }, select: { id: true, originalUrl: true } });
+    const link = await deps.prisma.link.findUnique({
+      where: { shortCode },
+      select: { id: true, originalUrl: true, expiresAt: true },
+    });
     if (link === null) return res.status(404).json({ error: "Short link not found" });
+
+    // Expired once expiresAt <= now, checked on every visit. no-store (D11): a
+    // 410 is cacheable by default, and a PATCH can still extend the link.
+    if (link.expiresAt !== null && link.expiresAt <= new Date()) {
+      return res.set("Cache-Control", "no-store").status(410).json({ error: "Short link has expired" });
+    }
 
     // HEAD is redirected but never counted (D8). A failure to record a click
     // never breaks the redirect.

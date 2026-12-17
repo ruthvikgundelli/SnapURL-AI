@@ -72,6 +72,20 @@ describe("POST /api/links (real snapurl_test database)", () => {
     expect(stored).toMatchObject({ userId, shortCode: res.body.code, originalUrl: "https://Example.com/Page?x=1" });
   });
 
+  // S1: the expiry is stored as an instant and returned; it does not hide the link from the list.
+  it("stores and returns expiresAt, and lists the link", async () => {
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const res = await createLinkRequest({ url: "https://example.com/soon", expiresAt });
+
+    expect(res.status).toBe(201);
+    expect(res.body.expiresAt).toBe(expiresAt);
+    const stored = await prisma.link.findUniqueOrThrow({ where: { id: res.body.id } });
+    expect(stored.expiresAt?.toISOString()).toBe(expiresAt);
+
+    const list = await request(app).get("/api/links").set("Cookie", cookie);
+    expect(list.body.links.map((link: { id: string }) => link.id)).toEqual([res.body.id]);
+  });
+
   it("creates a link at a custom alias, stored lowercase", async () => {
     const res = await createLinkRequest({ url: "https://example.com/", alias: "Spring-Sale" });
 

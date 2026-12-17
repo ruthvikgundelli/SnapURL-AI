@@ -257,15 +257,16 @@ Logged-in users create and manage short links under `/api/links`. Every route ne
 
 | Endpoint | Request | Success | Expected failures |
 |---|---|---|---|
-| `POST /api/links` | `{ "url", "alias"? }` | `201` with the link | `400` invalid body, `409` `"This alias is already taken"`, `429` too many creations |
+| `POST /api/links` | `{ "url", "alias"?, "expiresAt"? }` | `201` with the link | `400` invalid body, `409` `"This alias is already taken"`, `429` too many creations |
 | `GET /api/links` | query `limit`? (1–100, default 20), `cursor`? | `200` `{ "links", "nextCursor" }` | `400` invalid query or cursor |
 | `GET /api/links/:id` | none | `200` with the link | `404` `"Link not found"` |
-| `PATCH /api/links/:id` | `{ "url" }` | `200` with the updated link | `400` invalid body, `404` `"Link not found"` |
+| `PATCH /api/links/:id` | `{ "url"?, "expiresAt"? }`, at least one | `200` with the updated link | `400` invalid body, `404` `"Link not found"` |
 | `DELETE /api/links/:id` | none | `204` | `404` `"Link not found"` |
 
-- **A link** is `{ "id", "code", "shortUrl", "originalUrl", "expiresAt", "createdAt" }`. `shortUrl` is `PUBLIC_BASE_URL` followed by `/` and the code. `expiresAt` is always `null` for now.
+- **A link** is `{ "id", "code", "shortUrl", "originalUrl", "expiresAt", "createdAt" }`. `shortUrl` is `PUBLIC_BASE_URL` followed by `/` and the code. `expiresAt` is an ISO time, or `null` when the link never expires.
+- **Expiry:** `expiresAt` must be an ISO 8601 time with `Z` or an explicit offset (for example `2030-01-01T09:00:00Z` or `2030-01-01T10:00:00+01:00`) and must be in the future; a time without an offset is rejected. `PATCH` can set, extend or shorten it, and `"expiresAt": null` removes it. An expired link still appears in the list and can be extended.
 - **Destination URL:** an absolute `http://` or `https://` URL of at most 2048 characters, without spaces or control characters, and not on SnapURL's own hostname (that would redirect to another short link or loop). It is stored exactly as submitted, after trimming.
-- **Codes:** without an alias, the server generates a random 7-character code of lowercase letters and digits. An alias is 3 to 32 characters of letters, digits and hyphens, cannot start or end with a hyphen, is stored lowercase, and cannot be a reserved word (`api`, `login`, `dashboard` and others listed in `server/src/routes/reserved-paths.ts`). The code never changes: `PATCH` accepts only `url`. Unknown fields are rejected.
+- **Codes:** without an alias, the server generates a random 7-character code of lowercase letters and digits. An alias is 3 to 32 characters of letters, digits and hyphens, cannot start or end with a hyphen, is stored lowercase, and cannot be a reserved word (`api`, `login`, `dashboard` and others listed in `server/src/routes/reserved-paths.ts`). The code never changes: `PATCH` accepts only `url` and `expiresAt`. Unknown fields are rejected.
 - **Ownership:** users only see and change their own links. A malformed id, a missing link and another user's link all return the same `404`.
 - **Listing** returns the newest links first. When `nextCursor` is not `null`, pass it as `cursor` to get the next page; treat it as an opaque value.
 - **Creation limit:** `LINK_CREATE_LIMIT_PER_MINUTE` (default 30) per user per minute, counted before the body is validated. Over the limit the response is `429` with a `Retry-After` header. Like the auth limits, counts live in the server's memory.
@@ -277,7 +278,8 @@ Logged-in users create and manage short links under `/api/links`. Every route ne
 
 - A valid code with no link: `404` `{"error":"Short link not found"}`.
 - Reserved words and malformed codes are not looked up; they fall through to the normal `404`, so a short link can never hide an application route.
-- `HEAD` requests get the same redirect.
+- An expired link (its `expiresAt` is now or earlier, checked on every visit): `410` `{"error":"Short link has expired"}` with `Cache-Control: no-store`, so a browser asks again once the link is extended. No click is recorded.
+- `HEAD` requests get the same response as `GET`.
 
 ### Click recording
 
@@ -381,14 +383,18 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - Click recording through a bounded in-memory buffer with batched background writes, retries, and counted drops; HEAD requests are never counted; no IP addresses are stored ([docs/analytics-policy.md](docs/analytics-policy.md)).
 - Click ids are UUIDv7, from a small built-in generator.
 - Shutdown bounded by one deadline (`SHUTDOWN_TIMEOUT_MS`): finish requests, write buffered clicks, then disconnect from the database. A second Ctrl+C is ignored.
-- A migration adding `links.expires_at` (not used yet), an index for listing a user's newest links, and millisecond precision for `links.created_at`.
+- A migration adding `links.expires_at`, an index for listing a user's newest links, and millisecond precision for `links.created_at`.
 - Unit tests, and integration tests against `snapurl_test` for the links endpoints, the redirect and click recording.
+
+### Implemented (Milestone 3 follow-ups)
+
+- Link expiry: an optional `expiresAt` on create and `PATCH`; an expired link answers `410 Gone` and is not counted.
 
 ### Planned milestones
 
 None of the following features exist yet.
 
-3. **Milestone 3 follow-ups:** link expiry (`410 Gone`), click filtering (prefetch, missing User-Agent, bots), and a redirect benchmark, followed by a decision on whether a cache is needed.
+3. **Milestone 3 follow-ups:** click filtering (prefetch, missing User-Agent, bots), and a redirect benchmark, followed by a decision on whether a cache is needed.
 4. **Analytics:** click statistics and charts with Recharts.
 5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
 6. **Public link profiles.**
