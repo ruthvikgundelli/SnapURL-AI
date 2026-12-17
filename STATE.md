@@ -8,7 +8,7 @@ Last updated: 2026-12-17 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | In progress: T1–T10 of T1–T17 done; T11 next |
+| 3 | Links, redirect and click recording (backend only) | In progress: T1–T11 of T1–T17 done; T12 next |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -282,14 +282,33 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - the deleted-link path is covered by unit tests with a fake Prisma client only; a real P2003 on a `clicks` insert is not yet observed (T12's live check is the natural place)
 - T10 live check: none. Nothing calls the buffer until T11 and T12.
 - T10 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `0d36b2e` has parent `ec3e26d`, contains exactly the 6 approved files (1009 insertions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T10.
-- Remaining tasks after T10, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks after T10 (historical record; superseded by the post-T11 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - MUST: T11 bounded graceful shutdown, T12 record clicks, T13 MUST closure
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
-- Next: **T11** (bounded graceful shutdown integration: start the buffer and drain it on shutdown), not started; waits for approval.
+- **T11** "feat(lifecycle): add bounded graceful shutdown with click drain" (`362060fa6dc7498cb2ca7dd621b0bd1821501bee`): implemented, verified, live-checked and committed
+  - Files: new `src/lifecycle/shutdown.ts` and `src/lifecycle/shutdown.test.ts` (new `src/lifecycle/` folder); modified `src/index.ts`, `src/config/env.ts`, `src/config/env.test.ts`, `server/.env.example` and the root `.env.example`.
+  - New optional environment variable `SHUTDOWN_TIMEOUT_MS=10000` (positive whole number, via T10's `positiveInteger` helper).
+  - `index.ts` builds the click buffer from the T10 variables and calls `start()` (its timer is `unref`'d), then wires SIGINT and SIGTERM to `createShutdown`. The old deadline-free inline shutdown and its `// shortcut:` are gone; the listen-error path still uses the same memoised `disconnectPrisma()`.
+  - One deadline, `first signal + SHUTDOWN_TIMEOUT_MS`, shared by every step: `server.close()` stops accepting connections (idle keep-alive connections close too) → wait for in-flight requests → at the deadline, `closeAllConnections()` with a warning → `clickBuffer.drain(deadline)` and one summary line with its counters → disconnect Prisma once.
+  - A second SIGINT/SIGTERM is logged and ignored.
+  - The disconnect wait is bounded by the same deadline (developer decision): if it hasn't finished, or no time is left, a warning is logged and `process.exitCode = 1`. The disconnect itself is not cancelled or retried (`pg`'s `Pool.end()` waits for any query still running). No `process.exit()`, no query timeout, no PostgreSQL configuration change.
+  - The click buffer is deliberately **not** added to `AppDeps` yet (a difference from `MILESTONE-3-PLAN.md` T11): nothing uses it before T12, which wires it into the redirect and updates the `createApp` test fixtures.
+- T11 verification, **reported by Claude**:
+  - tests written first and run red: `shutdown.test.ts` failed to load (`Cannot find module './shutdown.js'`); `env.test.ts` 7 failed of 84
+  - `shutdown.test.ts`, 5 cases on a real `http.Server` with a fake buffer and disconnect: a running request finishes and new connections are refused, then drain and disconnect in order; a hanging request is force-closed at the deadline and drain gets the same deadline; a second signal is ignored; a disconnect still pending at the deadline sets exit code 1; with no time left, even a healthy disconnect is not awaited and sets exit code 1. The file passed 5 repeated runs.
+  - after implementation: focused 89/89 (shutdown 5, env 84); typecheck ✅, unit 469/469 ✅ (25 files), integration 100/100 ✅ (7 files), build ✅ (`dist/lifecycle/shutdown.js` present; `server/dist/` removed afterwards), `git diff --check` clean
+- T11 live check on `snapurl_dev`, **reported by Claude** (built server on port 5050):
+  - `GET /api/health` 200 and `GET /api/health/db` 200 (one read-only query, so the pool had a connection to close), then SIGINT
+  - logs in order: received SIGINT → HTTP server closed → click buffer drained with every counter 0 → database client disconnected; exit code 0; port 5050 free afterwards; no clicks written (nothing records them before T12); `server/dist/` removed
+- T11 commit: made by Claude after the developer's explicit approval. Claude confirmed with Git that `362060f` has parent `33ed8f1`, contains exactly the 7 approved files (260 insertions, 27 deletions), and matches the reviewed staged diff. Not pushed. No independent review agent was run for T11.
+- Remaining tasks after T11, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - MUST: T12 record clicks, T13 MUST closure
+  - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark; CONDITIONAL: T17 cache decision
+- Next: **T12** (record clicks from the redirect into the buffer; HEAD requests are never counted), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
-- Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 T11 (bounded graceful shutdown)
+- ~~Second Ctrl+C doesn't force exit (`src/index.ts`): Milestone 3 T11 (bounded graceful shutdown)~~: done in Milestone 3 T11 (`362060f`): shutdown is bounded by `SHUTDOWN_TIMEOUT_MS`, and a second signal is logged and ignored
 - ~~README: server lets shell DATABASE_URL win, Prisma CLI doesn't~~: done (README "Shell variables and the server" note, Milestone 2 closure)
 - IP-column test regex too broad (`schema.int.test.ts:229`): next change to `clicks`
 - Unfailable NODE_ENV check in `test/global-setup.ts`; `.env.test`-only name match in `prisma-env.ts`: later test cleanup
