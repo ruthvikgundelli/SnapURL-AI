@@ -16,11 +16,12 @@ const TEST_AUTH = {
 
 // Link settings for createApp; these tests never create links.
 const TEST_LINKS = { publicBaseUrl: "http://localhost:5050", createLimitPerMinute: 30 };
+const TEST_CLICKS = { record: () => {} };
 
 describe("SnapURL-AI API", () => {
   // These routes never use the database; the fake only satisfies createApp's deps.
   const queryRaw = vi.fn();
-  const app = createApp({ prisma: { $queryRaw: queryRaw } as unknown as PrismaClient, auth: TEST_AUTH, links: TEST_LINKS });
+  const app = createApp({ prisma: { $queryRaw: queryRaw } as unknown as PrismaClient, auth: TEST_AUTH, links: TEST_LINKS, clickBuffer: TEST_CLICKS });
 
   it("does not query the database while building the app", () => {
     expect(queryRaw).not.toHaveBeenCalled();
@@ -84,7 +85,7 @@ describe("top-level routes", () => {
   // can be created at it, and no short link can hide one of these routes.
   it("mounts only reserved segments, with /api exactly once", () => {
     const registry = createRouteRegistry();
-    createApp({ prisma: fakePrisma, auth: TEST_AUTH, links: TEST_LINKS, routeRegistry: registry });
+    createApp({ prisma: fakePrisma, auth: TEST_AUTH, links: TEST_LINKS, routeRegistry: registry, clickBuffer: TEST_CLICKS });
 
     const mounted = registry.mountedSegments();
     expect(mounted.filter((segment) => segment === API_PREFIX)).toHaveLength(1);
@@ -95,19 +96,19 @@ describe("top-level routes", () => {
     const registry = createRouteRegistry();
     registry.mount(express(), API_PREFIX, (_req, _res, next) => next());
 
-    expect(() => createApp({ prisma: fakePrisma, auth: TEST_AUTH, links: TEST_LINKS, routeRegistry: registry })).toThrow(
+    expect(() => createApp({ prisma: fakePrisma, auth: TEST_AUTH, links: TEST_LINKS, routeRegistry: registry, clickBuffer: TEST_CLICKS })).toThrow(
       '"/api" mounted twice',
     );
   });
 
   it("serves the API subrouters under /api (auth answers 401, not a 404)", async () => {
-    const res = await request(createApp({ prisma: fakePrisma, auth: TEST_AUTH, links: TEST_LINKS })).get("/api/auth/me");
+    const res = await request(createApp({ prisma: fakePrisma, auth: TEST_AUTH, links: TEST_LINKS, clickBuffer: TEST_CLICKS })).get("/api/auth/me");
 
     expect(res.status).toBe(401);
   });
 
   it("still applies the CSRF guard to every unsafe /api request", async () => {
-    const app = createApp({ prisma: fakePrisma, auth: TEST_AUTH, links: TEST_LINKS });
+    const app = createApp({ prisma: fakePrisma, auth: TEST_AUTH, links: TEST_LINKS, clickBuffer: TEST_CLICKS });
 
     for (const path of ["/api/auth/logout", "/api/not-a-route"]) {
       const res = await request(app).post(path).set("Origin", "https://evil.example");

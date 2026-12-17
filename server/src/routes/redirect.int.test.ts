@@ -4,6 +4,7 @@ import { getTestPrisma, resetDatabase } from "../../test/test-db.js";
 import { createApp, type AuthConfig } from "../app.js";
 import { SESSION_COOKIE_NAME } from "../auth/cookies.js";
 import { signSessionToken } from "../auth/tokens.js";
+import { createClickBuffer } from "../clicks/click-buffer.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 
 const APP_ORIGIN = "http://localhost:5173";
@@ -15,6 +16,8 @@ const AUTH: AuthConfig = {
   secureCookie: false,
 };
 const NOT_FOUND = { error: "Short link not found" };
+const LINKS = { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 };
+const TEST_CLICKS = { record: () => {} };
 
 // A user with a valid session cookie, created directly rather than through
 // /api/auth/register, which is already tested and runs a slow password hash.
@@ -35,7 +38,7 @@ describe("GET /:code redirect (real snapurl_test database)", () => {
 
   beforeEach(async () => {
     await resetDatabase(prisma);
-    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 } });
+    app = createApp({ prisma, auth: AUTH, links: LINKS, clickBuffer: TEST_CLICKS });
     alice = await sessionCookieFor(prisma, "alice@example.com");
   });
 
@@ -57,6 +60,40 @@ describe("GET /:code redirect (real snapurl_test database)", () => {
 
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe("https://example.com/landing/page?ref=snap&x=1");
+  });
+
+  // The real buffer, not started (no timer): the test flushes it by hand.
+  it("records a GET click: 302 first, then one row with an origin-only referrer after flush", async () => {
+    const link = await createLink({ url: "https://example.com/landing" });
+    const clickBuffer = createClickBuffer({
+      prisma,
+      maxHeld: 100,
+      flushIntervalMs: 60_000,
+      maxBatch: 100,
+      maxAttempts: 1,
+      log: () => {},
+    });
+    const recordingApp = createApp({ prisma, auth: AUTH, links: LINKS, clickBuffer });
+    const longUserAgent = `Mozilla/5.0 ${"x".repeat(600)}`;
+
+    const res = await request(recordingApp)
+      .get(`/${link.code}`)
+      .set("User-Agent", longUserAgent)
+      .set("Referer", "https://news.example/path?x=1#frag");
+
+    expect(res.status).toBe(302);
+    expect(await prisma.click.count({ where: { linkId: link.id } })).toBe(0); // not written during the request
+
+    await clickBuffer.flush();
+
+    const clicks = await prisma.click.findMany({ where: { linkId: link.id } });
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0]).toMatchObject({
+      linkId: link.id,
+      referrer: "https://news.example",
+      userAgent: longUserAgent.slice(0, 512),
+      country: null,
+    });
   });
 
   it("resolves an alias requested in any letter case", async () => {

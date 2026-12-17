@@ -15,6 +15,7 @@ const AUTH: AuthConfig = {
   secureCookie: false,
 };
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const TEST_CLICKS = { record: () => {} };
 
 // A user with a valid session cookie, created directly rather than through
 // /api/auth/register, which is already tested and runs a slow password hash.
@@ -38,7 +39,7 @@ describe("POST /api/links (real snapurl_test database)", () => {
   // tested in the block below.
   beforeEach(async () => {
     await resetDatabase(prisma);
-    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 } });
+    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 }, clickBuffer: TEST_CLICKS });
     ({ userId, cookie } = await sessionCookieFor(prisma, "alice@example.com"));
   });
 
@@ -151,7 +152,7 @@ describe("POST /api/links rate limit (limit 2 through deps)", () => {
   // A new app per test, so every test starts with empty rate-limit counts.
   beforeEach(async () => {
     await resetDatabase(prisma);
-    app = createApp({ prisma, auth: AUTH, links: LINKS });
+    app = createApp({ prisma, auth: AUTH, links: LINKS, clickBuffer: TEST_CLICKS });
     ({ cookie } = await sessionCookieFor(prisma, "alice@example.com"));
   });
 
@@ -202,7 +203,7 @@ describe("POST /api/links rate limit (limit 2 through deps)", () => {
   // Counts live in the app's memory, so a restart (a new app) starts a new window.
   it("starts with fresh counts in a new app", async () => {
     await useUpLimit();
-    const restarted = createApp({ prisma, auth: AUTH, links: LINKS });
+    const restarted = createApp({ prisma, auth: AUTH, links: LINKS, clickBuffer: TEST_CLICKS });
 
     expect((await create(undefined, { app: restarted })).status).toBe(201);
   });
@@ -241,7 +242,7 @@ describe("GET /api/links (cursor pagination)", () => {
 
   beforeEach(async () => {
     await resetDatabase(prisma);
-    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 } });
+    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 }, clickBuffer: TEST_CLICKS });
     alice = await sessionCookieFor(prisma, "alice@example.com");
     bob = await sessionCookieFor(prisma, "bob@example.com");
   });
@@ -427,7 +428,7 @@ describe("GET/PATCH/DELETE /api/links/:id", () => {
 
   beforeEach(async () => {
     await resetDatabase(prisma);
-    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 } });
+    app = createApp({ prisma, auth: AUTH, links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 }, clickBuffer: TEST_CLICKS });
     alice = await sessionCookieFor(prisma, "alice@example.com");
     bob = await sessionCookieFor(prisma, "bob@example.com");
   });

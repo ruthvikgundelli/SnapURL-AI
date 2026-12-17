@@ -13,6 +13,7 @@ const TEST_AUTH = {
 
 // Link settings for createApp; these tests never create links.
 const TEST_LINKS = { publicBaseUrl: "http://localhost:5050", createLimitPerMinute: 30 };
+const TEST_CLICKS = { record: () => {} };
 
 describe("GET /api/health/db against the real test database", () => {
   let prisma: PrismaClient;
@@ -26,7 +27,7 @@ describe("GET /api/health/db against the real test database", () => {
   });
 
   it("returns 200 when PostgreSQL answers", async () => {
-    const res = await request(createApp({ prisma, auth: TEST_AUTH, links: TEST_LINKS })).get("/api/health/db");
+    const res = await request(createApp({ prisma, auth: TEST_AUTH, links: TEST_LINKS, clickBuffer: TEST_CLICKS })).get("/api/health/db");
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: "ok", database: "ok" });

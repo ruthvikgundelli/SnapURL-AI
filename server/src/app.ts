@@ -6,6 +6,7 @@ import express, {
 import { STATUS_CODES } from "node:http";
 import type { CookieConfig } from "./auth/cookies.js";
 import type { SessionTokenConfig } from "./auth/tokens.js";
+import type { ClickBuffer } from "./clicks/click-buffer.js";
 import { describeError } from "./errors/describe-error.js";
 import type { PrismaClient } from "./generated/prisma/client.js";
 import { createApiRouter } from "./routes/api-router.js";
@@ -29,11 +30,13 @@ export interface LinkConfig {
 }
 
 // Everything the app needs from outside. index.ts passes the real objects;
-// tests pass fakes. (Milestone 3 adds more fields here.)
+// tests pass fakes.
 export interface AppDeps {
   prisma: PrismaClient;
   auth: AuthConfig;
   links: LinkConfig;
+  // The redirect only hands clicks to the buffer; index.ts owns its lifecycle.
+  clickBuffer: Pick<ClickBuffer, "record">;
   // Tests may inject a registry to inspect what was mounted.
   routeRegistry?: RouteRegistry;
 }

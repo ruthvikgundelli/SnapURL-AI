@@ -42,7 +42,7 @@ function main(): void {
       }));
 
   // The click buffer writes in the background; its timer does not keep the
-  // process alive. Nothing records clicks into it until Milestone 3 T12.
+  // process alive. The redirect records clicks into it (GET only).
   const clickBuffer = createClickBuffer({
     prisma,
     maxHeld: env.CLICK_BUFFER_MAX,
@@ -61,7 +61,7 @@ function main(): void {
     secureCookie: env.NODE_ENV === "production",
   };
   const links = { publicBaseUrl: env.PUBLIC_BASE_URL, createLimitPerMinute: env.LINK_CREATE_LIMIT_PER_MINUTE };
-  const server = createApp({ prisma, auth, links }).listen(env.PORT);
+  const server = createApp({ prisma, auth, links, clickBuffer }).listen(env.PORT);
 
   server.once("listening", () => {
     console.log(`SnapURL-AI server listening on http://localhost:${env.PORT}`);
@@ -79,8 +79,8 @@ function main(): void {
       console.error(`Failed to start SnapURL-AI server: ${reason}`);
       void disconnectPrisma(); // Still exactly once: disconnectPrisma is memoised.
     } else {
-      // The server keeps running; what a post-start error should trigger is
-      // decided by the Milestone 3 step 10 lifecycle work.
+      // A post-start error is logged and sets exit code 1; the server keeps
+      // running. Stopping is left to SIGINT/SIGTERM (graceful shutdown below).
       console.error(`HTTP server error: ${reason}`);
     }
   });

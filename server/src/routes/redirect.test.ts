@@ -1,6 +1,7 @@
 import request from "supertest";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { createApp } from "../app.js";
+import type { ClickEvent } from "../clicks/click-buffer.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 
 // The app needs auth settings; the redirect never uses them. A fixed, obviously fake key.
@@ -11,6 +12,7 @@ const TEST_AUTH = {
 };
 
 const TEST_LINKS = { publicBaseUrl: "http://localhost:5050", createLimitPerMinute: 30 };
+const TEST_CLICKS = { record: () => {} };
 
 // A stand-in for Prisma: the redirect only uses link.findUnique.
 function fakePrisma(findUnique: ReturnType<typeof vi.fn>, queryRaw = vi.fn()): PrismaClient {
@@ -19,11 +21,13 @@ function fakePrisma(findUnique: ReturnType<typeof vi.fn>, queryRaw = vi.fn()): P
 
 describe("GET /:code (fake Prisma)", () => {
   let findUnique: ReturnType<typeof vi.fn>;
+  let record: Mock<(event: ClickEvent) => void>;
   let app: ReturnType<typeof createApp>;
 
   beforeEach(() => {
     findUnique = vi.fn();
-    app = createApp({ prisma: fakePrisma(findUnique), auth: TEST_AUTH, links: TEST_LINKS });
+    record = vi.fn<(event: ClickEvent) => void>();
+    app = createApp({ prisma: fakePrisma(findUnique), auth: TEST_AUTH, links: TEST_LINKS, clickBuffer: { record } });
   });
 
   // Reserved words and malformed codes never reach the database; they fall
@@ -36,16 +40,20 @@ describe("GET /:code (fake Prisma)", () => {
       expect(res.status).toBe(404);
       expect(res.body).toEqual({ error: `Route not found: GET /${code}` });
       expect(findUnique).not.toHaveBeenCalled();
+      expect(record).not.toHaveBeenCalled();
     },
   );
 
-  it("looks the code up in lowercase, selecting only the destination", async () => {
-    findUnique.mockResolvedValue({ originalUrl: "https://example.com/x" });
+  it("looks the code up in lowercase, selecting only the id and destination", async () => {
+    findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x" });
 
     await request(app).get("/AbC1234");
 
     expect(findUnique).toHaveBeenCalledTimes(1);
-    expect(findUnique).toHaveBeenCalledWith({ where: { shortCode: "abc1234" }, select: { originalUrl: true } });
+    expect(findUnique).toHaveBeenCalledWith({
+      where: { shortCode: "abc1234" },
+      select: { id: true, originalUrl: true },
+    });
   });
 
   it("redirects a found code with 302 to its destination", async () => {
@@ -64,12 +72,49 @@ describe("GET /:code (fake Prisma)", () => {
 
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ error: "Short link not found" });
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("records one click for a GET, with the link id", async () => {
+    findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x" });
+
+    const res = await request(app).get("/abc1234").set("User-Agent", "Mozilla/5.0");
+
+    expect(res.status).toBe(302);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls[0]?.[0]).toMatchObject({ linkId: "link-1", userAgent: "Mozilla/5.0" });
+  });
+
+  // Express routes HEAD to GET handlers; HEAD is redirected but never counted (D8).
+  it("redirects a HEAD request without recording a click", async () => {
+    findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x" });
+
+    const res = await request(app).head("/abc1234");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/x");
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it("still redirects when recording the click throws", async () => {
+    findUnique.mockResolvedValue({ id: "link-1", originalUrl: "https://example.com/x" });
+    record.mockImplementation(() => {
+      throw new Error("id generation failed");
+    });
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await request(app).get("/abc1234");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("https://example.com/x");
+    expect(consoleError).toHaveBeenCalledWith("Click not recorded (Error)");
+    consoleError.mockRestore();
   });
 
   it("does not query the database while building the app", () => {
     const queryRaw = vi.fn();
     const lookup = vi.fn();
-    createApp({ prisma: fakePrisma(lookup, queryRaw), auth: TEST_AUTH, links: TEST_LINKS });
+    createApp({ prisma: fakePrisma(lookup, queryRaw), auth: TEST_AUTH, links: TEST_LINKS, clickBuffer: TEST_CLICKS });
 
     expect(lookup).not.toHaveBeenCalled();
     expect(queryRaw).not.toHaveBeenCalled();
