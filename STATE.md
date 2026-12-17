@@ -8,7 +8,7 @@ Last updated: 2026-12-17 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | MUST scope complete (T1–T13, reviewed and live-checked); SHOULD T14–T16 and CONDITIONAL T17 remain |
+| 3 | Links, redirect and click recording (backend only) | MUST scope complete (T1–T13, reviewed and live-checked); SHOULD T14 done; SHOULD T15–T16 and CONDITIONAL T17 remain |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -355,10 +355,37 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - light load (browser-UA GETs to `/pwksze1` every 50 ms), SIGINT after 22 → logs in order: SIGINT received → `HTTP server closed; all requests finished.` → `Click buffer drained: written 24; dropped: full 0, after retries 0, deleted links 0, on shutdown 0.` → `Database client disconnected.`; exit code 0; port 5050 free. `written 24` = the alias's 2 clicks + 22; `pwksze1` has exactly 22 click rows (referrer `https://news.example`, UA `Mozilla/5.0`); requests after the close were refused
   - afterwards: only Claude's own process stopped, `server/dist/` and temporary files removed; the account and its 31 links kept (developer instruction)
 - T13 commits: made by Claude after the developer's explicit approval. Not pushed.
-- Remaining tasks after T13, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks after T13 (historical record; superseded by the post-T14 list below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - SHOULD: T14 expiry (410), T15 click filtering, T16 redirect benchmark (installing `autocannon` needs approval)
   - CONDITIONAL: T17 cache decision
-- Next: **T14** (link expiry, 410), not started; waits for approval.
+- **T14** "feat(links): support link expiry" (`40c8913`): complete (S1)
+  - Decisions approved by the developer before implementation:
+    - D9: PATCH takes `{ url?, expiresAt? }`, at least one (otherwise 400 "Provide url or expiresAt"); `.strict()` still refuses `alias`, `code` and any other key
+    - D10: `updateLinkUrl` renamed `updateLink(…, changes)`, writing only the fields given (Prisma skips undefined; `null` clears the expiry)
+    - D11: the 410 carries `Cache-Control: no-store`, because a 410 is cacheable by default and a PATCH can still extend the link
+    - D12: `expiresAt` must be an ISO 8601 date-time with `Z` or an explicit offset; a time without one is ambiguous and gets 400
+  - `link-schemas.ts`: one shared `futureDateTime` (ISO with offset → `Date`, later than now each time a request is validated); optional on create, nullable and optional on PATCH
+  - `link-service.ts`: `createLink` stores `expiresAt`; `updateLink` replaces `updateLinkUrl` (one caller, `routes/links.ts`)
+  - `routes/redirect.ts`: the lookup also selects `expiresAt`; after the 404 check, `expiresAt <= now` gives 410 `{"error":"Short link has expired"}` with `no-store`, before click recording, so neither GET nor HEAD records a click. The header comment's absolute "browsers don't cache the redirect" claim was corrected to match the T13 README
+  - Expired links stay in `GET /api/links` with their `expiresAt`, and a PATCH can extend them. No migration (the column exists since T3), no schema change, no new dependency
+  - `README.md`: the endpoint table, the link fields, an "Expiry" bullet, the 410 in "The redirect", a short "Implemented (Milestone 3 follow-ups)" section; expiry removed from the planned follow-ups. `docs/analytics-policy.md`: expired links are not counted
+  - Tests written first and shown red (unit 9 failed of 69, integration 2 failed of 53), then:
+    - unit: create accepts a future time with an offset and rejects a past time, no offset and a non-date; PATCH requires url or expiresAt, accepts `expiresAt` alone or `null`, rejects a past time; the redirect selects `expiresAt`, a future expiry gives 302 with a click, a past one gives 410 with `no-store`, no `Location` and no click
+    - integration: create with `expiresAt` returns and stores it and lists the link; an expired link (set in the database, since the API refuses past times) gives 410 with 0 click rows after `flush()`, is still listed with its `expiresAt`, and redirects again after a PATCH of only `expiresAt`
+  - Verification, **reported by Claude**: focused unit 69/69 and integration 53/53; typecheck ✅, unit 489/489 ✅ (26 files), integration 103/103 ✅ (7 files), build ✅ (`server/dist/` removed afterwards), `git diff --check` clean
+  - Live check on `snapurl_dev`, **reported by Claude** (built server on port 5050; throwaway account `t14-live-check@example.com`; read-only queries with PostgreSQL 18's psql):
+    - register → 201; create `t14-live` with `expiresAt` 65 s ahead → 201 with that `expiresAt`
+    - before expiry: GET → 302 to the destination; 1 click row
+    - about 1.4 s after expiry: GET → 410 `{"error":"Short link has expired"}` with `Cache-Control: no-store` and no `Location`; HEAD → 410 with `no-store`; still 1 click row after the flush
+    - PATCH with only `expiresAt` (one hour ahead) → 200, URL and code unchanged; GET → 302 again; 2 click rows
+    - `GET /api/links` → 200, the link listed with the new `expiresAt`
+    - SIGINT → `Click buffer drained: written 2; dropped: full 0, after retries 0, deleted links 0, on shutdown 0.`, then `Database client disconnected.`; port 5050 free
+    - afterwards: only Claude's own process stopped, `server/dist/` and temporary files removed; the account and its link kept (developer instruction)
+  - T14 commit: made by the developer. Claude confirmed with Git that `40c8913` has parent `49e26d8` and contains exactly the 10 reviewed files (186 insertions, 34 deletions), with no difference from the reviewed working tree. Not pushed.
+- Remaining tasks after T14, as in `MILESTONE-3-PLAN.md` (unchanged):
+  - SHOULD: T15 click filtering, T16 redirect benchmark (installing `autocannon` needs approval)
+  - CONDITIONAL: T17 cache decision
+- Next: **T15** (click filtering), not started; waits for approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -388,6 +415,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - `snapurl_dev` also has the T8 live-check account `t8-live-check@example.com` with no links (its test link was deleted); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T12 live-check account `t12-live-check@example.com` with 1 link (code `t12-live-a`) and its 1 click (link `t12-live-b` was deleted in the P2003 check); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T13 live-check account `t13-live-check@example.com` with 31 links (code `pwksze1` with 22 clicks, plus 30 links from the rate-limit check; alias `t13-live` was deleted in the check); the password was not kept; keep it for now (not to be deleted without approval)
+- `snapurl_dev` also has the T14 live-check account `t14-live-check@example.com` with 1 link (alias `t14-live`, expiring 2026-12-17T04:44:03.013Z) and its 2 clicks; the password was not kept; keep it for now (not to be deleted without approval)
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
