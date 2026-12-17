@@ -8,7 +8,7 @@ Last updated: 2026-12-18 · Branch: `develop` (not pushed)
 | 0 | Project foundation | Done |
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | MUST scope complete (T1–T13, reviewed and live-checked); SHOULD T14–T15 done; SHOULD T16 and CONDITIONAL T17 remain |
+| 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
 | 4–7 | Analytics, AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -401,10 +401,21 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
     - SIGINT → `Click buffer drained: written 1; dropped: full 0, after retries 0, deleted links 0, on shutdown 0.`, then `Database client disconnected.`; still 1 click row; port 5050 free
     - afterwards: only Claude's own process stopped, `server/dist/` and temporary files removed; the account and its link kept; the T14 account and link untouched
   - T15 commit: made by Claude after the developer's explicit approval, containing exactly the 7 reviewed files (170 insertions, 13 deletions). Not pushed.
-- Remaining tasks after T15, as in `MILESTONE-3-PLAN.md` (unchanged):
+- Remaining tasks after T15 (historical record; both done below), as in `MILESTONE-3-PLAN.md` (unchanged):
   - SHOULD: T16 redirect benchmark (installing `autocannon` needs approval)
   - CONDITIONAL: T17 cache decision
-- Next: **T16** (redirect benchmark), not started; waits for approval.
+- **T16** PostgreSQL-only redirect benchmark: complete (S3). Full method, conditions and numbers: `docs/benchmarks.md`
+  - `d568b9c` "chore(bench): prepare PostgreSQL redirect benchmark" (committed by the developer): devDependency `autocannon` pinned to exactly 9.0.0 (approved; `npm audit` shows the same 3 pre-existing high findings via `prisma` → `@prisma/config` → `effect`, none added); `server/scripts/bench-seed.ts` and `bench-redirect.ts`; npm scripts `bench:seed` and `bench:redirect`; `scripts` added to `tsconfig.json`'s typecheck (the build still covers only `src`); `.env.bench` Git-ignored; the `docs/benchmarks.md` method
+  - Separate database `snapurl_bench` (D7), created by the developer (owner `snapurl`); `server/.env.bench` (mode 600, Git-ignored) targets it; read-only checks confirmed the file and the live connection name `snapurl_bench` as `snapurl` before the existing 3 migrations were applied with `migrate deploy`. The seed script refused a `snapurl_test` URL before connecting, then seeded 1 user (cannot log in) and 10,000 links `bench-00001` … `bench-10000`
+  - Run, **reported by Claude**, at `d568b9c`: production build started with `env -u DATABASE_URL node --env-file=.env.bench dist/index.js` (never `npm start`); warm-up, then 4 runs of 50 connections × 30 s:
+    - hot: 9,389 and 9,148 req/s; random: 9,613 and 9,925 req/s
+    - p50 2 ms, p99 26 / 26 / 25 / 24 ms; 0 errors, 0 timeouts, every response a 302
+  - Click persistence: 1,232,503 clicks written, 0 dropped, matching the final row count and the shutdown line. That total is 1,232,288 autocannon-counted 302s + 5 guard requests + 210 extra clicks, exactly one per connection per call; the extra clicks are consistent with in-flight requests completing after autocannon stops counting (unconfirmed)
+  - `snapurl_dev` and `snapurl_test` row counts were identical before and after; the server was stopped with SIGINT (port 5050 free) and `server/dist/` removed
+  - `9020d53` "docs(bench): record PostgreSQL redirect benchmark" (committed by the developer): results, click accounting, limitations (one laptop, one session, 10,000 links fit in memory, whole-millisecond latency) and the T17 decision
+- **T17** cache decision checkpoint (C1): decided by the developer on 2026-12-18, **no cache**. The measured PostgreSQL-only path does not justify the added complexity (invalidation on update, delete and expiry) at this stage; revisit if a measurement on deployed infrastructure or with a much larger link table shows the lookup becoming the bottleneck. Recorded in `docs/benchmarks.md` (`9020d53`); no code change
+- **Milestone 3 is complete** (2026-12-18): MUST T1–T13, SHOULD T14–T16 and CONDITIONAL T17 are all done. Not pushed.
+- Next: **Milestone 4** (analytics), not started; waits for planning and approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -436,10 +447,11 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - `snapurl_dev` also has the T13 live-check account `t13-live-check@example.com` with 31 links (code `pwksze1` with 22 clicks, plus 30 links from the rate-limit check; alias `t13-live` was deleted in the check); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T14 live-check account `t14-live-check@example.com` with 1 link (alias `t14-live`, expiring 2026-12-17T04:44:03.013Z) and its 2 clicks; the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T15 live-check account `t15-live-check@example.com` with 1 link (alias `t15-live`) and its 1 click (the browser-UA GET; the plain curl GET was not counted); the password was not kept; keep it for now (not to be deleted without approval)
+- `snapurl_bench` (T16) keeps its 1 user, 10,000 links and 1,232,503 click rows so the benchmark can be repeated; dropping it (`dropdb snapurl_bench`, permanent) is the developer's decision
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
-- Role `snapurl`; databases `snapurl_dev`, `snapurl_test`
+- Role `snapurl`; databases `snapurl_dev`, `snapurl_test`, `snapurl_bench` (T16 benchmark only, via `server/.env.bench`)
 - Backend port 5050 (5000 is taken by AirPlay); Vite on 5173 proxies /api
 
 ## Working rules
