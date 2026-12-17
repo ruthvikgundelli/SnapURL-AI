@@ -1,6 +1,8 @@
 import { createApp } from "./app.js";
+import { createClickBuffer } from "./clicks/click-buffer.js";
 import { EnvValidationError, parseEnv, type Env } from "./config/env.js";
 import { createPrismaClient } from "./db/create-prisma.js";
+import { createShutdown } from "./lifecycle/shutdown.js";
 
 // Validates the environment. On failure prints only variable names and
 // problems (never values: DATABASE_URL contains the password).
@@ -39,6 +41,18 @@ function main(): void {
         process.exitCode = 1;
       }));
 
+  // The click buffer writes in the background; its timer does not keep the
+  // process alive. Nothing records clicks into it until Milestone 3 T12.
+  const clickBuffer = createClickBuffer({
+    prisma,
+    maxHeld: env.CLICK_BUFFER_MAX,
+    flushIntervalMs: env.CLICK_FLUSH_INTERVAL_MS,
+    maxBatch: env.CLICK_FLUSH_MAX_BATCH,
+    maxAttempts: env.CLICK_FLUSH_MAX_ATTEMPTS,
+    log: console.warn,
+  });
+  clickBuffer.start();
+
   // No callback: success and failure are handled through the server's own
   // events, using plain Node.js behaviour rather than Express's listen wrapper.
   const auth = {
@@ -71,32 +85,17 @@ function main(): void {
     }
   });
 
-  // Graceful shutdown: stop accepting new connections, let in-flight requests
-  // finish, then disconnect Prisma. The process exits once nothing is left running.
-  let shuttingDown = false;
-  const shutdown = (signal: NodeJS.Signals): void => {
-    if (shuttingDown) {
-      console.log(`Received ${signal} again; shutdown is already in progress.`);
-      return;
-    }
-    shuttingDown = true;
-    console.log(`Received ${signal}: no longer accepting connections, waiting for requests to finish...`);
-
-    // shortcut: no forced-exit deadline, so a request that never finishes delays shutdown indefinitely; Milestone 3 step 10 (src/lifecycle/shutdown.ts) replaces this with a bounded drain.
-    // server.close() stops accepting connections, closes idle keep-alive
-    // connections, and calls back only after every active request has ended.
-    server.close((closeError) => {
-      if (closeError) {
-        console.error(`HTTP server close reported: ${closeError.message}`);
-      } else {
-        console.log("HTTP server closed; all requests finished.");
-      }
-      void disconnectPrisma();
-    });
-  };
-
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  // Bounded graceful shutdown: requests, the click drain and the database
+  // disconnect share one SHUTDOWN_TIMEOUT_MS deadline (src/lifecycle/shutdown.ts).
+  const shutdown = createShutdown({
+    server,
+    clickBuffer,
+    disconnect: disconnectPrisma,
+    timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
+    log: console.log,
+  });
+  process.on("SIGINT", (signal) => void shutdown(signal));
+  process.on("SIGTERM", (signal) => void shutdown(signal));
 }
 
 main();

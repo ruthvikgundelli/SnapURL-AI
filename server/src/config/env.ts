@@ -125,6 +125,8 @@ const envSchema = databaseEnvSchema
     CLICK_FLUSH_INTERVAL_MS: positiveInteger(1_000),
     CLICK_FLUSH_MAX_BATCH: positiveInteger(500),
     CLICK_FLUSH_MAX_ATTEMPTS: positiveInteger(3),
+    // Graceful shutdown (Milestone 3, M6): one deadline for requests, the click drain and the disconnect.
+    SHUTDOWN_TIMEOUT_MS: positiveInteger(10_000),
   })
   // Both origins depend on NODE_ENV: required in production, a local default elsewhere.
   .superRefine((env, ctx) => {

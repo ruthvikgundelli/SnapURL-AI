@@ -32,6 +32,7 @@ describe("parseEnv", () => {
       CLICK_FLUSH_INTERVAL_MS: 1_000,
       CLICK_FLUSH_MAX_BATCH: 500,
       CLICK_FLUSH_MAX_ATTEMPTS: 3,
+      SHUTDOWN_TIMEOUT_MS: 10_000,
     });
   });
 
@@ -237,12 +238,13 @@ describe("parseEnv: LINK_CREATE_LIMIT_PER_MINUTE", () => {
   });
 });
 
-// Click buffer settings (Milestone 3, M5, D3): positive whole numbers with defaults.
+// Click buffer and shutdown settings (Milestone 3, M5, M6, D3): positive whole numbers with defaults.
 describe.each([
   ["CLICK_BUFFER_MAX", 10_000],
   ["CLICK_FLUSH_INTERVAL_MS", 1_000],
   ["CLICK_FLUSH_MAX_BATCH", 500],
   ["CLICK_FLUSH_MAX_ATTEMPTS", 3],
+  ["SHUTDOWN_TIMEOUT_MS", 10_000],
 ] as const)("parseEnv: %s", (name, defaultValue) => {
   it(`defaults to ${defaultValue}, including when empty`, () => {
     expect(parseEnv(APP_ENV)[name]).toBe(defaultValue);
