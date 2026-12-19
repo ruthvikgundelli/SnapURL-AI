@@ -1,0 +1,33 @@
+import type { Request } from "express";
+import type { ClickEvent } from "./click-buffer.js";
+
+// Match the clicks columns: user_agent VarChar(512), referrer VarChar(2048).
+// A longer value would make PostgreSQL reject the whole batch insert.
+const MAX_USER_AGENT_LENGTH = 512;
+const MAX_REFERRER_LENGTH = 2048;
+
+// The origin (scheme://host[:port]) of an http(s) Referer, else null. The path,
+// query and fragment can carry personal data, so they are never stored. An origin
+// too long for the column is also null.
+export function referrerOrigin(header: string | undefined): string | null {
+  if (!header) return null;
+  try {
+    const url = new URL(header);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.origin.length <= MAX_REFERRER_LENGTH ? url.origin : null;
+  } catch {
+    return null; // not a valid absolute URL
+  }
+}
+
+// The click to record for a redirect to linkId. Reads only the User-Agent and
+// Referer headers: the visitor's IP address is never read or stored.
+export function toClickEvent(linkId: string, req: Request): ClickEvent {
+  return {
+    linkId,
+    clickedAt: new Date(),
+    referrer: referrerOrigin(req.get("referer")),
+    userAgent: req.get("user-agent")?.slice(0, MAX_USER_AGENT_LENGTH) ?? null,
+    country: null, // deferred: needs the IP, which is not read
+  };
+}

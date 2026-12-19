@@ -1,0 +1,2 @@
+# Prisma Client generated from prisma/schema.prisma (rebuilt by `npm run db:generate`)
+src/generated/

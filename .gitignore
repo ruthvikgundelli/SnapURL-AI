@@ -4,6 +4,7 @@
 .env.development
 .env.production
 .env.test
+.env.bench
 
 # Dependencies
 node_modules/
@@ -20,3 +21,6 @@ Thumbs.db
 # Editor
 .vscode/
 .idea/
+
+# Local Claude Code instructions
+/CLAUDE.md
