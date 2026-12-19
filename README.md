@@ -2,7 +2,7 @@
 
 SnapURL-AI is a full-stack URL shortening and link intelligence platform. The goal is a production-quality application where users can create short links, see how those links are used, and get AI-generated insight into the pages they point to.
 
-> **Status:** early development. The project foundation (Milestone 0) and the database foundation (Milestone 1) exist today; no user-facing features yet. See [Implementation status](#implementation-status) for what works now and what is planned.
+> **Status:** in development. Milestones 0–3 are complete: project foundation, database, authentication, and links with redirects and click recording. Milestone 4 (Analytics) is next and not started; Milestones 5–7 (AI link analysis, public link profiles, deployment) are planned. See [Implementation status](#implementation-status) for what works now and what is planned.
 
 ## Technology stack
 
@@ -57,7 +57,7 @@ SnapURL-AI/
 └── .env.example            Full list of environment variables planned for the project
 ```
 
-The `client/` and `server/` folders are separate npm projects, each with its own `package.json` and dependencies. The empty `frontend/` and `backend/` folders are placeholders from the initial repository setup and are not used by the current application.
+The `client/` and `server/` folders are separate npm projects, each with its own `package.json` and dependencies. `client/` is the React + Vite application and `server/` is the Express backend. The `frontend/` folder is an older, local experimental frontend and is not the active application.
 
 ## Prerequisites
 
