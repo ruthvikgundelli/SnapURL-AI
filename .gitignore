@@ -21,3 +21,6 @@ Thumbs.db
 # Editor
 .vscode/
 .idea/
+
+# Local Claude Code instructions
+/CLAUDE.md
