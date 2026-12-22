@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { AppDeps } from "../app.js";
 import { createCsrfGuard } from "../security/csrf-guard.js";
+import { createAnalyticsRouter } from "./analytics.js";
 import { createAuthRouter } from "./auth.js";
 import { createDatabaseHealthHandler, healthHandler } from "./health.js";
 import { createLinksRouter } from "./links.js";
@@ -21,6 +22,7 @@ export function createApiRouter(deps: AppDeps): Router {
 
   api.use("/auth", createAuthRouter(deps));
   api.use("/links", createLinksRouter(deps));
+  api.use("/analytics", createAnalyticsRouter(deps));
 
   return api;
 }
