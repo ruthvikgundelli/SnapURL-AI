@@ -428,6 +428,83 @@ describe("analytics service (real snapurl_test database)", () => {
       expectTotalsAgree(report!);
     });
 
+    // Referrers and User-Agents are grouped in one query: a NULL in one list must
+    // not be mistaken for a row of the other.
+    it("keeps a NULL referrer and a NULL User-Agent in their own lists", async () => {
+      const { alice, link } = await aliceWithLink();
+      const chrome = USER_AGENT_SAMPLES[0]; // Desktop, Chrome
+      await addClicks(link.id, [
+        ...repeat(3, { at: "2026-12-21T10:00:00Z", referrer: null, userAgent: chrome.userAgent }),
+        ...repeat(2, { at: "2026-12-21T10:00:00Z", referrer: "https://a.example", userAgent: null }),
+        { at: "2026-12-21T10:00:00Z", referrer: null, userAgent: null },
+      ]);
+
+      const report = await getLinkAnalytics(prisma, alice.id, link.id, query("UTC", 7), NOW);
+      expect(report?.referrers).toEqual([
+        { referrer: null, clicks: 4 },
+        { referrer: "https://a.example", clicks: 2 },
+      ]);
+      expect(report?.otherReferrerClicks).toBe(0);
+      expect(report?.devices).toEqual([
+        { name: chrome.device, clicks: 3 },
+        { name: "Other", clicks: 3 },
+      ]);
+      expect(report?.browsers).toEqual([
+        { name: chrome.browser, clicks: 3 },
+        { name: "Other", clicks: 3 },
+      ]);
+      expectTotalsAgree(report!);
+    });
+
+    it("orders referrers with equal clicks by value, NULL first", async () => {
+      const { alice, link } = await aliceWithLink();
+      await addClicks(link.id, [
+        ...repeat(2, { at: "2026-12-21T10:00:00Z", referrer: "https://b.example" }),
+        ...repeat(2, { at: "2026-12-21T10:00:00Z", referrer: "https://a.example" }),
+        ...repeat(2, { at: "2026-12-21T10:00:00Z", referrer: null }),
+        { at: "2026-12-21T10:00:00Z", referrer: "https://c.example" },
+      ]);
+
+      const report = await getLinkAnalytics(prisma, alice.id, link.id, query("UTC", 7), NOW);
+      expect(report?.referrers.map((row) => row.referrer)).toEqual([
+        null,
+        "https://a.example",
+        "https://b.example",
+        "https://c.example",
+      ]);
+    });
+
+    // Both limits at once: each list is cut to its own limit, not a shared one.
+    it("with more than 10 referrers and 1,000 User-Agents, each list keeps its own limit and every total agrees", async () => {
+      const { alice, link } = await aliceWithLink();
+      const base = USER_AGENT_SAMPLES[0].userAgent;
+      // 1,010 clicks: referrers null and site-1..site-12 in turn; 5 clicks with no
+      // User-Agent, then 1,005 different User-Agents with one click each.
+      await addClicks(
+        link.id,
+        Array.from({ length: 1010 }, (_, i) => ({
+          at: "2026-12-21T10:00:00Z",
+          referrer: i % 13 === 0 ? null : `https://site-${i % 13}.example`,
+          userAgent: i < 5 ? null : `${base} Build/${i}`,
+        })),
+      );
+
+      const report = await getLinkAnalytics(prisma, alice.id, link.id, query("UTC", 7), NOW);
+      // 1,010 = 13 × 77 + 9: null and site-1..site-8 have 78 clicks, site-9..site-12 have 77.
+      expect(report?.referrers).toEqual([
+        { referrer: null, clicks: 78 },
+        ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ referrer: `https://site-${n}.example`, clicks: 78 })),
+        { referrer: "https://site-10.example", clicks: 77 },
+      ]);
+      expect(report?.otherReferrerClicks).toBe(3 * 77);
+      // The NULL group ranks first, so 999 User-Agents fit; the other 6 and the NULL group are Other.
+      expect(report?.devices).toEqual([
+        { name: "Desktop", clicks: 999 },
+        { name: "Other", clicks: 11 },
+      ]);
+      expectTotalsAgree(report!);
+    });
+
     it("account top links: at most 10, sorted by clicks, only links with clicks in the period", async () => {
       const alice = await makeUser("alice");
       const links: Link[] = [];

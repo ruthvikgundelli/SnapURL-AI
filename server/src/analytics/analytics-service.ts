@@ -99,24 +99,22 @@ async function runReport(
   extra?: Prisma.PrismaPromise<TopLink[]>,
 ): Promise<[AnalyticsReport, TopLink[] | undefined]> {
   const inRange = rangeFilter(range);
-  const [, totals, series, referrers, userAgents, topLinks] = await prisma.$transaction(
+  const [, totals, series, breakdowns, topLinks] = await prisma.$transaction(
     [
       prisma.$executeRaw`SET LOCAL statement_timeout = 5000`,
       prisma.$queryRaw<AnalyticsReport["totals"][]>`
         SELECT count(*) FILTER (WHERE ${inRange})::int AS "inRange", count(*)::int AS "allTime"
         FROM clicks c WHERE ${scope}`,
       seriesQuery(prisma, scope, range),
-      prisma.$queryRaw<AnalyticsReport["referrers"]>`
-        SELECT c.referrer, count(*)::int AS clicks FROM clicks c WHERE ${scope} AND ${inRange}
-        GROUP BY c.referrer ORDER BY clicks DESC, c.referrer ASC NULLS FIRST LIMIT ${TOP_REFERRERS}`,
-      prisma.$queryRaw<{ userAgent: string | null; clicks: number }[]>`
-        SELECT c.user_agent AS "userAgent", count(*)::int AS clicks FROM clicks c WHERE ${scope} AND ${inRange}
-        GROUP BY c.user_agent ORDER BY clicks DESC, c.user_agent ASC NULLS FIRST LIMIT ${USER_AGENT_GROUPS}`,
+      breakdownsQuery(prisma, scope, inRange),
       ...(extra ? [extra] : []),
     ],
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
   const total = totals[0]!;
+  // Rows arrive in rank order within each kind.
+  const referrers = breakdowns.filter((r) => r.kind === "referrer").map(({ value, clicks }) => ({ referrer: value, clicks }));
+  const userAgents = breakdowns.filter((r) => r.kind === "userAgent").map(({ value, clicks }) => ({ userAgent: value, clicks }));
   const otherReferrerClicks = total.inRange - sum(referrers);
   const ungrouped = total.inRange - sum(userAgents); // User-Agents beyond the limit
   const devices = tally(userAgents, deviceOf, ungrouped);
@@ -145,6 +143,25 @@ function seriesQuery(prisma: PrismaClient, scope: Prisma.Sql, range: Range) {
     )
     SELECT to_char(b.bucket, 'YYYY-MM-DD') AS date, COALESCE(n.clicks, 0)::int AS clicks
     FROM buckets b LEFT JOIN counts n ON n.bucket = b.bucket ORDER BY b.bucket`;
+}
+
+// The top referrers and User-Agent groups in one pass over the clicks: GROUPING
+// SETS groups by each column separately. GROUPING(c.referrer) tells the two sets
+// apart, so a real NULL referrer or User-Agent keeps its own row. Each set is
+// ranked as clicks DESC, value ASC NULLS FIRST and cut to its own limit.
+function breakdownsQuery(prisma: PrismaClient, scope: Prisma.Sql, inRange: Prisma.Sql) {
+  return prisma.$queryRaw<{ kind: "referrer" | "userAgent"; value: string | null; clicks: number }[]>`
+    SELECT kind, value, clicks FROM (
+      SELECT CASE WHEN GROUPING(c.referrer) = 0 THEN 'referrer' ELSE 'userAgent' END AS kind,
+        CASE WHEN GROUPING(c.referrer) = 0 THEN c.referrer ELSE c.user_agent END AS value,
+        count(*)::int AS clicks,
+        row_number() OVER (PARTITION BY GROUPING(c.referrer) ORDER BY count(*) DESC,
+          CASE WHEN GROUPING(c.referrer) = 0 THEN c.referrer ELSE c.user_agent END ASC NULLS FIRST) AS rank
+      FROM clicks c WHERE ${scope} AND ${inRange}
+      GROUP BY GROUPING SETS ((c.referrer), (c.user_agent))
+    ) g
+    WHERE rank <= CASE WHEN kind = 'referrer' THEN ${TOP_REFERRERS}::int ELSE ${USER_AGENT_GROUPS}::int END
+    ORDER BY kind, rank`;
 }
 
 function topLinksQuery(prisma: PrismaClient, userId: string, range: Range) {

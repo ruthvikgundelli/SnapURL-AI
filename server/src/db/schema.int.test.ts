@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getTestPrisma, resetDatabase } from "../../test/test-db.js";
+import type { Request } from "express";
+import { toClickEvent } from "../clicks/click-event.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -281,6 +283,36 @@ describe("database schema (users, links, clicks)", () => {
       const link = await createLink(user.id);
       const click = await prisma.click.create({ data: { linkId: link.id } });
       expect(click.country).toBeNull();
+    });
+
+    // Fails if a later migration drops referrer or user_agent from the index, or adds a second one.
+    it("indexes clicks by (link_id, clicked_at) once, covering referrer and user_agent", async () => {
+      const indexes = await prisma.$queryRaw<{ indexname: string; indexdef: string }[]>`
+        SELECT indexname, indexdef FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'clicks' AND indexname <> 'clicks_pkey'`;
+      expect(indexes).toEqual([
+        {
+          indexname: "clicks_link_id_clicked_at_idx",
+          indexdef:
+            "CREATE INDEX clicks_link_id_clicked_at_idx ON public.clicks USING btree (link_id, clicked_at, referrer, user_agent)",
+        },
+      ]);
+    });
+
+    // A B-tree entry must fit in 2,704 bytes. The longest referrer origin click
+    // recording keeps (1,024 ASCII characters) plus a 512-character User-Agent of
+    // two-byte characters is the largest index entry a real click can make.
+    it("stores the largest click recording allows, within the index entry limit", async () => {
+      const user = await createUser();
+      const link = await createLink(user.id);
+      const origin = `https://${"a".repeat(1024 - "https://".length - ".example".length)}.example`;
+      const headers: Record<string, string> = { referer: `${origin}/path`, "user-agent": "\u00e9".repeat(600) };
+      const event = toClickEvent(link.id, { get: (name: string) => headers[name.toLowerCase()] } as unknown as Request);
+
+      await prisma.click.create({ data: event });
+      const [stored] = await prisma.$queryRaw<{ referrer_bytes: number; user_agent_bytes: number }[]>`
+        SELECT octet_length(referrer) AS referrer_bytes, octet_length(user_agent) AS user_agent_bytes FROM clicks`;
+      expect(stored).toEqual({ referrer_bytes: 1024, user_agent_bytes: 1024 });
     });
   });
 

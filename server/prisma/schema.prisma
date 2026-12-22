@@ -66,6 +66,7 @@ model Click {
   country   String?  @db.Char(2)
   link      Link     @relation(fields: [linkId], references: [id], onDelete: Cascade)
 
-  @@index([linkId, clickedAt])
+  // referrer and userAgent make the analytics breakdowns index-only scans.
+  @@index([linkId, clickedAt, referrer, userAgent], map: "clicks_link_id_clicked_at_idx")
   @@map("clicks")
 }

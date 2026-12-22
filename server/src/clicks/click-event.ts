@@ -1,10 +1,12 @@
 import type { Request } from "express";
 import type { ClickEvent } from "./click-buffer.js";
 
-// Match the clicks columns: user_agent VarChar(512), referrer VarChar(2048).
-// A longer value would make PostgreSQL reject the whole batch insert.
+// A longer value would make PostgreSQL reject the whole batch insert. The user
+// agent matches its VarChar(512) column. The referrer is below its VarChar(2048)
+// column because both are copied into the (link_id, clicked_at) index, whose entries
+// must fit in 2,704 bytes: 1,024 ASCII + 1,024 bytes of user agent leaves room.
 const MAX_USER_AGENT_LENGTH = 512;
-const MAX_REFERRER_LENGTH = 2048;
+const MAX_REFERRER_LENGTH = 1024;
 
 // The origin (scheme://host[:port]) of an http(s) Referer, else null. The path,
 // query and fragment can carry personal data, so they are never stored. An origin

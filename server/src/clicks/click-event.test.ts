@@ -17,9 +17,11 @@ describe("referrerOrigin", () => {
     expect(referrerOrigin("http://localhost:5173/page")).toBe("http://localhost:5173");
   });
 
-  // clicks.referrer is VarChar(2048): a longer value would fail the whole batch insert.
-  it("returns null for an origin longer than 2048 characters", () => {
-    expect(referrerOrigin(`https://${"a".repeat(2100)}.example/path`)).toBeNull();
+  // The clicks index entry size limits the referrer: a longer one would fail the whole batch insert.
+  it("keeps an origin of exactly 1024 characters and drops one of 1025", () => {
+    const host = (length: number) => `${"a".repeat(length - "https://".length - ".example".length)}.example`;
+    expect(referrerOrigin(`https://${host(1024)}/path`)).toBe(`https://${host(1024)}`);
+    expect(referrerOrigin(`https://${host(1025)}/path`)).toBeNull();
   });
 
   it.each([["ftp://files.example/a"], ["not a url"], [""], [undefined]])("returns null for %j", (header) => {
