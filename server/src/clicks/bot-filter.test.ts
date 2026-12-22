@@ -5,7 +5,7 @@ import { BOT_PATTERN, shouldRecordClick } from "./bot-filter.js";
 
 // The pattern approved in S2, copied here so a change to the code shows up as a test failure.
 const APPROVED_PATTERN =
-  "bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|linkedinbot|embedly|preview|headless|curl|wget|python-requests|go-http-client";
+  "(?<!cu)bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|linkedinbot|embedly|preview|headless|curl|wget|python-requests|go-http-client";
 
 const BROWSER_UA = "Mozilla/5.0";
 
@@ -56,6 +56,21 @@ describe("shouldRecordClick", () => {
 
   it.each(["Googlebot/2.1", "facebookexternalhit/1.1", "Mozilla/5.0 HeadlessChrome/120"])(
     "does not count the bot user agent %s (case-insensitive)",
+    (userAgent) => {
+      expect(shouldRecordClick(fakeRequest("GET", { "user-agent": userAgent }))).toBe(false);
+    },
+  );
+
+  // Cubot is a phone brand, so its name must not count as "bot".
+  it.each(["Mozilla/5.0 (Linux; Android 10; CUBOT_X19) Chrome/120.0 Mobile Safari/537.36", "cubot"])(
+    "counts a visit from a Cubot phone (%s)",
+    (userAgent) => {
+      expect(shouldRecordClick(fakeRequest("GET", { "user-agent": userAgent }))).toBe(true);
+    },
+  );
+
+  it.each(["bingbot/2.0", "TelegramBot", "Slackbot 1.0", "bot", "Mozilla/5.0 (Linux; CUBOT_X19) Googlebot/2.1"])(
+    "still does not count %s despite the Cubot exception",
     (userAgent) => {
       expect(shouldRecordClick(fakeRequest("GET", { "user-agent": userAgent }))).toBe(false);
     },

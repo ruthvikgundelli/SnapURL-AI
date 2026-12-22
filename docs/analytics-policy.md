@@ -27,8 +27,10 @@ These requests still get their normal redirect; they are only left out of the co
 - **Bots are not counted:** a `User-Agent` that contains any of these, in any letter case:
 
   ```
-  bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|linkedinbot|embedly|preview|headless|curl|wget|python-requests|go-http-client
+  (?<!cu)bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|linkedinbot|embedly|preview|headless|curl|wget|python-requests|go-http-client
   ```
+
+  **Cubot phones are counted:** `(?<!cu)bot` means "`bot`, unless it comes right after `cu`", because Cubot is a phone brand.
 
   **curl is filtered by this list:** plain curl sends `User-Agent: curl/<version>`, which contains `curl`. To count a manual test click, send a browser user agent, for example `curl -A "Mozilla/5.0" http://localhost:5050/<code>`. The list is a simple filter, not bot detection: a bot that sends a browser user agent is still counted.
 - Reserved paths, malformed codes and unknown codes (404) are not counted.
