@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-18 · Branch: `develop` (not pushed)
+Last updated: 2026-12-22 · Branch: `feature/analytics` (local, not pushed), from `fix/cubot-bot-filter` at `2db3ccf` · `develop` and `origin/develop` are both at `3916f13`
 
 ## Milestones
 | # | Milestone | Status |
@@ -9,7 +9,8 @@ Last updated: 2026-12-18 · Branch: `develop` (not pushed)
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
-| 4–7 | Analytics, AI, profiles, deployment | Planned |
+| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **In progress:** plan approved 2026-12-22 (`docs/MILESTONE-4-PLAN.md`); prerequisite P0 done (`2db3ccf`) |
+| 5–7 | AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
 
@@ -414,8 +415,20 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
   - `snapurl_dev` and `snapurl_test` row counts were identical before and after; the server was stopped with SIGINT (port 5050 free) and `server/dist/` removed
   - `9020d53` "docs(bench): record PostgreSQL redirect benchmark" (committed by the developer): results, click accounting, limitations (one laptop, one session, 10,000 links fit in memory, whole-millisecond latency) and the T17 decision
 - **T17** cache decision checkpoint (C1): decided by the developer on 2026-12-18, **no cache**. The measured PostgreSQL-only path does not justify the added complexity (invalidation on update, delete and expiry) at this stage; revisit if a measurement on deployed infrastructure or with a much larger link table shows the lookup becoming the bottleneck. Recorded in `docs/benchmarks.md` (`9020d53`); no code change
-- **Milestone 3 is complete** (2026-12-18): MUST T1–T13, SHOULD T14–T16 and CONDITIONAL T17 are all done. Not pushed.
-- Next: **Milestone 4** (analytics), not started; waits for planning and approval.
+- **Milestone 3 is complete** (2026-12-18): MUST T1–T13, SHOULD T14–T16 and CONDITIONAL T17 are all done. Pushed to `origin/develop`.
+- Next: **Milestone 4** (analytics), see below.
+
+## Milestone 4 progress
+Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch, stage, commit, push, merge, install and seed or benchmark run needs its own approval.
+- Decisions (approved, not to be reopened): reports in the viewer's local time zone with UTC storage; a small built-in device and browser classifier; a minimal React frontend inside Milestone 4; live queries on `clicks`, with no cache and no totals table. The A8 performance targets are accepted as initial acceptance criteria.
+- PR #1 (`develop` into `main`, Milestones 0–3): open and not merged, head `3916f13` (checked 2026-12-22). Merging it is the developer's decision, using a merge commit.
+- **P0** Cubot bot-filter fix (prerequisite, branch `fix/cubot-bot-filter`): done, `2db3ccf` "fix(clicks): count visits from Cubot phones"
+  - `bot` became `(?<!cu)bot` in `BOT_PATTERN`, its test and `docs/analytics-policy.md`. Earlier Cubot visits were never stored, so they can't be recovered.
+  - Baseline at `3916f13`: typecheck ✅, build ✅, unit 504/504 ✅, integration 110/110 ✅. The new tests failed before the fix (3 failed, 19 passed in `bot-filter.test.ts`).
+  - Verified with the P0 changes: typecheck ✅, build ✅, unit 511/511 ✅, integration 110/110 ✅ (`snapurl_test` only), `git diff --check` clean.
+  - P0 commit: made by Claude after the developer's explicit approval; parent `3916f13`, exactly the 3 approved files (20 insertions, 3 deletions). Not pushed.
+- **A1** save the plan and correct this file: in review (branch `feature/analytics`). Documentation only, so no tests were run.
+- Next: **A2** (User-Agent classifier), after A1 is approved.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -455,5 +468,5 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 - Backend port 5050 (5000 is taken by AirPlay); Vite on 5173 proxies /api
 
 ## Working rules
-See CLAUDE.md: explicit staging by path, full diff and approval before every commit, no Co-Authored-By, never push without approval.
+See CLAUDE.md (kept locally and not in the repository since `06822bb`): explicit staging by path, full diff and approval before every commit, no Co-Authored-By, never push without approval.
 - Practical engineering philosophy: prioritise working functionality, readable code and meaningful tests; avoid unnecessary abstractions and speculative edge-case machinery.
