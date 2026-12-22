@@ -205,3 +205,159 @@ describe("GET /api/analytics/links/:id (real snapurl_test database)", () => {
     });
   });
 });
+
+describe("GET /api/analytics (whole account, real snapurl_test database)", () => {
+  const ACCOUNT_KEYS = ["browsers", "devices", "otherReferrerClicks", "range", "referrers", "series", "topLinks", "totals"];
+  const TOP_LINK_KEYS = ["clicks", "code", "id", "originalUrl"];
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  let prisma: PrismaClient;
+  let app: ReturnType<typeof createApp>;
+  let alice: { userId: string; cookie: string };
+  let bob: { userId: string; cookie: string };
+
+  beforeAll(async () => {
+    prisma = await getTestPrisma();
+  });
+
+  async function linkWithClicks(userId: string, shortCode: string, clickTimes: Date[]) {
+    const link = await prisma.link.create({ data: { userId, shortCode, originalUrl: `https://${shortCode}.example/` } });
+    await prisma.click.createMany({
+      data: clickTimes.map((clickedAt) => ({ linkId: link.id, clickedAt, referrer: "https://news.example/", userAgent: RAW_USER_AGENT })),
+    });
+    return link;
+  }
+
+  // Alice: spring 2 clicks, summer 1 click today and 1 from 60 days ago, idle none.
+  // Bob: one link with 1 click. Nobody's report may include the other's.
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    app = createApp({ prisma, auth: AUTH, links: LINKS, clickBuffer: TEST_CLICKS });
+    alice = await sessionCookieFor(prisma, "alice@example.com");
+    bob = await sessionCookieFor(prisma, "bob@example.com");
+    const now = new Date();
+    await linkWithClicks(alice.userId, "spring", [now, now]);
+    await linkWithClicks(alice.userId, "summer", [now, new Date(now.getTime() - 60 * DAY_MS)]);
+    await linkWithClicks(alice.userId, "idle", []);
+    await linkWithClicks(bob.userId, "bobs", [now]);
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  const account = (query: string = "timeZone=UTC", sessionCookie: string | null = alice.cookie) => {
+    const req = request(app).get(`/api/analytics?${query}`);
+    return sessionCookie === null ? req : req.set("Cookie", sessionCookie);
+  };
+
+  describe("success", () => {
+    it("adds up clicks across the user's links, with the exact keys and no-store", async () => {
+      const res = await account("timeZone=Asia/Kolkata&days=7&interval=day");
+
+      expect(res.status).toBe(200);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(Object.keys(res.body).sort()).toEqual(ACCOUNT_KEYS);
+      expect(res.body.range).toMatchObject({ timeZone: "Asia/Kolkata", interval: "day" });
+      expect(res.body.series).toHaveLength(7);
+      expect(res.body.totals).toEqual({ inRange: 3, allTime: 4 });
+      expect(res.body.referrers).toEqual([{ referrer: "https://news.example/", clicks: 3 }]);
+      expect(res.body.devices).toEqual([{ name: "Desktop", clicks: 3 }]);
+      expect(res.body.browsers).toEqual([{ name: "Chrome", clicks: 3 }]);
+    });
+
+    it("lists top links by clicks in the period, with only public fields and no zero-click links", async () => {
+      const res = await account();
+
+      expect(res.body.topLinks.map((l: { code: string; clicks: number }) => [l.code, l.clicks])).toEqual([["spring", 2], ["summer", 1]]);
+      for (const link of res.body.topLinks) expect(Object.keys(link).sort()).toEqual(TOP_LINK_KEYS);
+      expect(res.body.topLinks[0].originalUrl).toBe("https://spring.example/");
+    });
+
+    it("caps top links at 10, busiest first", async () => {
+      const now = new Date();
+      for (let i = 1; i <= 12; i++) await linkWithClicks(alice.userId, `many${i}`, Array.from({ length: i + 2 }, () => now));
+
+      const res = await account();
+
+      expect(res.body.topLinks).toHaveLength(10);
+      expect(res.body.topLinks.map((l: { code: string }) => l.code)).toEqual(
+        Array.from({ length: 10 }, (_, i) => `many${12 - i}`),
+      );
+    });
+
+    it("gives a new user zeros and empty lists", async () => {
+      const carol = await sessionCookieFor(prisma, "carol@example.com");
+
+      const res = await account("timeZone=UTC", carol.cookie);
+
+      expect(res.status).toBe(200);
+      expect(res.body.totals).toEqual({ inRange: 0, allTime: 0 });
+      expect(res.body.series).toHaveLength(30);
+      expect(res.body.series.every((point: { clicks: number }) => point.clicks === 0)).toBe(true);
+      expect(res.body).toMatchObject({ referrers: [], otherReferrerClicks: 0, devices: [], browsers: [], topLinks: [] });
+    });
+
+    it("keeps two users' data apart", async () => {
+      const bobs = await account("timeZone=UTC", bob.cookie);
+      const alices = await account();
+
+      expect(bobs.body.totals).toEqual({ inRange: 1, allTime: 1 });
+      expect(bobs.body.topLinks.map((l: { code: string }) => l.code)).toEqual(["bobs"]);
+      expect(alices.body.topLinks.map((l: { code: string }) => l.code)).not.toContain("bobs");
+    });
+  });
+
+  describe("privacy", () => {
+    it("never returns user ids, raw User-Agents or private link fields", async () => {
+      const res = await account();
+      const text = JSON.stringify(res.body);
+
+      expect(res.status).toBe(200);
+      for (const hidden of ["userId", alice.userId, bob.userId, "Mozilla", "passwordHash", "createdAt"]) {
+        expect(text).not.toContain(hidden);
+      }
+    });
+  });
+
+  describe("errors", () => {
+    it("answers 401 without a session, with no-store", async () => {
+      const res = await account("timeZone=UTC", null);
+
+      expect(res.status).toBe(401);
+      expect(res.body).toEqual({ error: "Authentication required" });
+      expect(res.headers["cache-control"]).toBe("no-store");
+    });
+
+    it.each([
+      ["no timeZone", "", "timeZone"],
+      ["an unknown zone", "timeZone=Nope/Zone", "timeZone"],
+      ["days 366", "timeZone=UTC&days=366", "days"],
+      ["an unknown interval", "timeZone=UTC&interval=year", "interval"],
+    ])("answers 400 for %s without echoing the value", async (_case, query, path) => {
+      const res = await account(query);
+
+      expect(res.status).toBe(400);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.body.error).toBe("Invalid query parameters");
+      expect(res.body.issues.map((issue: { path: string }) => issue.path)).toContain(path);
+      for (const value of ["Nope", "366", "year"]) expect(JSON.stringify(res.body)).not.toContain(value);
+    });
+
+    it("shares one 60-per-minute limit with the link report", async () => {
+      const [spring] = await prisma.link.findMany({ where: { shortCode: "spring" } });
+      for (let i = 0; i < 30; i++) expect((await account()).status).toBe(200);
+      for (let i = 0; i < 30; i++) {
+        expect((await request(app).get(`/api/analytics/links/${spring!.id}?timeZone=UTC`).set("Cookie", alice.cookie)).status).toBe(200);
+      }
+
+      const refused = await account();
+
+      expect(refused.status).toBe(429);
+      expect(refused.body).toEqual(TOO_MANY);
+      expect(refused.headers["cache-control"]).toBe("no-store");
+      const retryAfter = Number(refused.headers["retry-after"]);
+      expect(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 60).toBe(true);
+      expect((await account("timeZone=UTC", bob.cookie)).status).toBe(200);
+    });
+  });
+});

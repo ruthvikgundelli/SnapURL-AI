@@ -36,7 +36,11 @@ function fakePrisma(queryRaw: ReturnType<typeof vi.fn>): PrismaClient {
   } as unknown as PrismaClient;
 }
 
-describe("GET /api/analytics/links/:id (fake Prisma)", () => {
+// The link report and the account report (A6) share the zone handling.
+describe.each([
+  ["/api/analytics/links/:id", `/api/analytics/links/${LINK_ID}`],
+  ["/api/analytics", "/api/analytics"],
+])("GET %s (fake Prisma)", (_route, path) => {
   let cookie: string;
 
   beforeEach(async () => {
@@ -49,7 +53,7 @@ describe("GET /api/analytics/links/:id (fake Prisma)", () => {
 
   const get = (queryRaw: ReturnType<typeof vi.fn>) =>
     request(createApp({ prisma: fakePrisma(queryRaw), auth: TEST_AUTH, links: TEST_LINKS, clickBuffer: { record: () => {} } }))
-      .get(`/api/analytics/links/${LINK_ID}?timeZone=Europe/Paris`)
+      .get(`${path}?timeZone=Europe/Paris`)
       .set("Cookie", cookie);
 
   // Node and PostgreSQL ship their own zone lists, so a name can pass the
