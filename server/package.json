@@ -21,7 +21,8 @@
     "bench:seed": "env -u DATABASE_URL tsx --env-file=.env.bench scripts/bench-seed.ts",
     "bench:redirect": "tsx scripts/bench-redirect.ts",
     "seed:analytics": "env -u DATABASE_URL -u DEMO_PASSWORD tsx --env-file=.env scripts/seed-analytics.ts snapurl_dev",
-    "bench:analytics:seed": "env -u DATABASE_URL -u DEMO_PASSWORD tsx --env-file=.env.bench scripts/seed-analytics.ts snapurl_bench"
+    "bench:analytics:seed": "env -u DATABASE_URL -u DEMO_PASSWORD tsx --env-file=.env.bench scripts/seed-analytics.ts snapurl_bench",
+    "bench:analytics": "env -u DEMO_PASSWORD tsx --env-file=.env.bench scripts/bench-analytics.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
