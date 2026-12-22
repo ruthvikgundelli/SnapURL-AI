@@ -19,7 +19,9 @@
     "db:migrate:test": "PRISMA_ENV_FILE=.env.test prisma migrate deploy",
     "db:studio": "PRISMA_ENV_FILE=.env prisma studio",
     "bench:seed": "env -u DATABASE_URL tsx --env-file=.env.bench scripts/bench-seed.ts",
-    "bench:redirect": "tsx scripts/bench-redirect.ts"
+    "bench:redirect": "tsx scripts/bench-redirect.ts",
+    "seed:analytics": "env -u DATABASE_URL -u DEMO_PASSWORD tsx --env-file=.env scripts/seed-analytics.ts snapurl_dev",
+    "bench:analytics:seed": "env -u DATABASE_URL -u DEMO_PASSWORD tsx --env-file=.env.bench scripts/seed-analytics.ts snapurl_bench"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
