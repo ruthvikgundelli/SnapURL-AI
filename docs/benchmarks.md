@@ -112,3 +112,65 @@ The session checks out: the click rows at the end equal `written`, no click was 
 With no cache, the redirect served about 9,100–9,900 requests per second at 50 connections on this laptop, with a p50 of 2 ms, a p99 of 24–26 ms, no errors and no dropped clicks. The hot and random scenarios performed alike.
 
 **T17 decision (2026-12-18): no cache.** Caching (requirement C1) is not implemented. The measured PostgreSQL-only path does not justify the extra complexity at this stage: a cache would add invalidation on link update, delete and expiry, plus another moving part, for latency that is already low. The decision can be revisited if a measurement on deployed infrastructure or with a much larger link table shows the lookup becoming the bottleneck.
+
+# Analytics benchmark (Milestone 4, A8 part 1, interim)
+
+Recorded 2026-12-22 on `snapurl_bench`. Part 1 covers report speed only. Part 2, the redirect check with and without reports, hasn't run yet.
+
+## Setup
+- **Server:** the production build of `feature/analytics` at `86c7ff0`, with the covering index `clicks (link_id, clicked_at, referrer, user_agent)`.
+- **Data:** 2,232,503 clicks in total. The demo account holds over a million of them; the small link `demo-survey` has 40,037 clicks, 36,440 of them in the last 365 days.
+- **Client:** `npm run bench:analytics -- time`. It sends 10 requests per target and range, each starting 1.1 s after the one before, and prints the first and the median client round trip. It runs the targets one after another, so the 10 `demo-survey` 365-day requests are consecutive.
+- **Targets (unchanged):** small link under 50 ms for 30 and 365 days; the 1M-click account under 1.5 s.
+
+## Time runs
+Two runs of the same command, with the same data and build. Medians in ms:
+
+| Target | Run 1, 30 d | Run 1, 365 d | Run 2, 30 d | Run 2, 365 d |
+|---|---|---|---|---|
+| `demo-survey` (target under 50) | 39 | **60** | 28 | **47** (max 58) |
+| Whole account (target under 1.5 s) | 224 | 834 | 229 | 909 |
+
+Run 2 also recorded per-query timings in the server. Both runs had 0 failures.
+
+The whole-account target passes in both runs. The small-link 365-day target **missed in run 1 and passed narrowly in run 2, with one request at 58 ms**. That isn't a reliable pass, so the small-link target is recorded as **unverified**.
+
+Before the covering index, the whole-account 365-day report failed with a 5 s statement timeout (Prisma P2028).
+
+## Warm versus idle-spaced requests
+The same `demo-survey` 365-day request was measured three ways: back to back, isolated with 1.1 s spacing, and inside the time run. The server recorded each pg query's duration and the process CPU time. Medians of requests 2–10, in ms:
+
+| | Back to back | Spaced 1.1 s | Time run 2 |
+|---|---|---|---|
+| Client round trip | 25.7 | 47.6 | 47 |
+| Server wall time | 25.0 | 46.3 | 45.9 |
+| Waiting on PostgreSQL | 22.5 | 41.1 | 41.0 |
+| totals query (runs first) | 4.2 | 16.0 | 15.9 |
+| series query (second) | 8.3 | 13.8 | 14.6 |
+| breakdowns query (last) | 9.7 | 10.2 | 10.2 |
+| Node CPU per request | 5.0 | 8.6 | 8.9 |
+
+Node's own work is small: 5–9 ms of process CPU per request (2.6–4.8 ms on the main JavaScript thread in the CPU profile), with no single hotspot. The extra time when requests are spaced is almost all in PostgreSQL, and most of it lands on the first heavy query.
+
+A direct psql test isolated the effect. Each query ran 10 times in read-only RepeatableRead transactions, first with a 1.1 s idle pause before each run, then back to back. Medians in ms:
+
+| Query | After a 1.1 s pause | Back to back | Ratio |
+|---|---|---|---|
+| totals | 17.6 | 5.5 | 3.2× |
+| series | 26.7 | 8.5 | 3.1× |
+
+**Finding:** whichever query runs first after about a second of idle time runs roughly **3× slower**, and the penalty grows with the query's work. Totals has no special cost: series slows by the same factor when it runs first. Round trips such as BEGIN and SET barely change, so this isn't network or connection latency.
+
+**Hypothesis, not proven:** after idle time the laptop's CPU (an Apple M2 with 4 performance and 4 efficiency cores) runs the next work at a lower clock speed or on slower cores, then speeds up. CPU frequency and core placement weren't measured. A production database under steady load may not behave the same way.
+
+## Limitations
+- One laptop runs the client, the server and PostgreSQL.
+- The small-link result depends on idle timing on this machine. Back to back, the same request takes about 26 ms; spaced, about 47–60 ms.
+- Run 1 recorded no per-query timings, so its extra ~13 ms over run 2 is unexplained.
+- Only one account requests reports.
+
+## Status
+- The whole-account target is met.
+- The small-link 365-day target is **unverified and sensitive to measurement conditions**. It stays at 50 ms, unchanged.
+- No query, benchmark, index or architecture change has been made on the strength of these results.
+- Part 2 (redirect safety) is still to run.
