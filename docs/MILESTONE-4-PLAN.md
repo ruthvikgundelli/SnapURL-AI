@@ -92,9 +92,10 @@ The period is the last `days` local calendar days, **ending today** in `timeZone
 | 429 | Over 60 analytics requests per user per minute, with `Retry-After` |
 | 404 `Link not found` | Malformed id, missing link or someone else's link: identical |
 | 400 `Invalid query parameters` | Bad `days` or `interval`, or a `timeZone` that Node **or PostgreSQL** doesn't accept; the value is never echoed |
+| 503 `Server is busy, please try again` | 2 reports are running and 20 are waiting, across both endpoints and all users, with `Retry-After: 5` |
 | 500 | Anything unexpected, including the 5-second query limit |
 
-Order of checks: session, rate limit, id format, query format, ownership, PostgreSQL's timezone check.
+Order of checks: session, rate limit, id format, query format, report slot (503), ownership, PostgreSQL's timezone check.
 
 ### Timezone handling
 Node and PostgreSQL each carry their own timezone database, and either can be newer. Compared on this Mac (Node tz 2026e, PostgreSQL 18.6):

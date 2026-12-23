@@ -1,5 +1,5 @@
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTestPrisma, resetDatabase } from "../../test/test-db.js";
 import { createApp, type AuthConfig } from "../app.js";
 import { SESSION_COOKIE_NAME } from "../auth/cookies.js";
@@ -358,6 +358,44 @@ describe("GET /api/analytics (whole account, real snapurl_test database)", () =>
       const retryAfter = Number(refused.headers["retry-after"]);
       expect(Number.isInteger(retryAfter) && retryAfter >= 1 && retryAfter <= 60).toBe(true);
       expect((await account("timeZone=UTC", bob.cookie)).status).toBe(200);
+    });
+  });
+
+  describe("concurrent report limit", () => {
+    // Locking the clicks table stops every running report inside its
+    // transaction, so each one keeps its connection. 12 reports would take the
+    // whole pool of 10 without the limit, and the redirect could not run.
+    it("keeps redirects working and holds only 2 connections while 12 reports are requested", async () => {
+      const observer = await getTestPrisma();
+      const blockedReports = async () => {
+        const [row] = await observer.$queryRaw<{ count: number }[]>`
+          SELECT count(*)::int AS count FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%clicks%'`;
+        return row!.count;
+      };
+      try {
+        let reports: Promise<Awaited<ReturnType<typeof account>>[]> | undefined;
+        await observer.$transaction(
+          async (tx) => {
+            await tx.$executeRaw`LOCK TABLE "clicks" IN ACCESS EXCLUSIVE MODE`;
+            reports = Promise.all(Array.from({ length: 12 }, (_, i) => account("timeZone=UTC", i % 2 ? alice.cookie : bob.cookie)));
+            await vi.waitFor(async () => expect(await blockedReports()).toBeGreaterThanOrEqual(2), { timeout: 3_000 });
+            await new Promise((resolve) => setTimeout(resolve, 200)); // time for any extra report to start
+
+            expect(await blockedReports()).toBe(2);
+            const redirect = await request(app).get("/spring").timeout(2_000);
+            expect(redirect.status).toBe(302);
+            expect(redirect.headers.location).toBe("https://spring.example/");
+          },
+          { timeout: 10_000 },
+        );
+
+        const finished = await reports!;
+        expect(finished.map((res) => res.status)).toEqual(Array(12).fill(200));
+        expect(finished.map((res) => res.body.totals.inRange)).toEqual(Array.from({ length: 12 }, (_, i) => (i % 2 ? 3 : 1)));
+      } finally {
+        await observer.$disconnect();
+      }
     });
   });
 });
