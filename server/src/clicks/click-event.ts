@@ -8,15 +8,23 @@ import type { ClickEvent } from "./click-buffer.js";
 const MAX_USER_AGENT_LENGTH = 512;
 const MAX_REFERRER_LENGTH = 1024;
 
+// The first MAX_USER_AGENT_LENGTH characters, copied through a Buffer: a plain slice()
+// can keep the whole header in memory for as long as the click is buffered.
+function boundedUserAgent(header: string | undefined): string | null {
+  if (header === undefined) return null;
+  return Buffer.from(header.slice(0, MAX_USER_AGENT_LENGTH)).toString();
+}
+
 // The origin (scheme://host[:port]) of an http(s) Referer, else null. The path,
 // query and fragment can carry personal data, so they are never stored. An origin
-// too long for the column is also null.
+// too long for the column is also null. Copied through a Buffer, as url.origin can
+// keep the full URL in memory.
 export function referrerOrigin(header: string | undefined): string | null {
   if (!header) return null;
   try {
     const url = new URL(header);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    return url.origin.length <= MAX_REFERRER_LENGTH ? url.origin : null;
+    return url.origin.length <= MAX_REFERRER_LENGTH ? Buffer.from(url.origin).toString() : null;
   } catch {
     return null; // not a valid absolute URL
   }
@@ -29,7 +37,7 @@ export function toClickEvent(linkId: string, req: Request): ClickEvent {
     linkId,
     clickedAt: new Date(),
     referrer: referrerOrigin(req.get("referer")),
-    userAgent: req.get("user-agent")?.slice(0, MAX_USER_AGENT_LENGTH) ?? null,
+    userAgent: boundedUserAgent(req.get("user-agent")),
     country: null, // deferred: needs the IP, which is not read
   };
 }
