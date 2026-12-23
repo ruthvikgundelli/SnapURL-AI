@@ -28,7 +28,7 @@ describe("parseEnv", () => {
       APP_ORIGIN: "http://localhost:5173",
       PUBLIC_BASE_URL: "http://localhost:5050",
       LINK_CREATE_LIMIT_PER_MINUTE: 30,
-      CLICK_BUFFER_MAX: 10_000,
+      CLICK_BUFFER_MAX: 20_000,
       CLICK_FLUSH_INTERVAL_MS: 1_000,
       CLICK_FLUSH_MAX_BATCH: 500,
       CLICK_FLUSH_MAX_ATTEMPTS: 3,
@@ -240,7 +240,7 @@ describe("parseEnv: LINK_CREATE_LIMIT_PER_MINUTE", () => {
 
 // Click buffer and shutdown settings (Milestone 3, M5, M6, D3): positive whole numbers with defaults.
 describe.each([
-  ["CLICK_BUFFER_MAX", 10_000],
+  ["CLICK_BUFFER_MAX", 20_000],
   ["CLICK_FLUSH_INTERVAL_MS", 1_000],
   ["CLICK_FLUSH_MAX_BATCH", 500],
   ["CLICK_FLUSH_MAX_ATTEMPTS", 3],

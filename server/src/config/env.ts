@@ -121,7 +121,7 @@ const envSchema = databaseEnvSchema
         .default(30),
     ),
     // Click buffer (Milestone 3, M5, D3).
-    CLICK_BUFFER_MAX: positiveInteger(10_000),
+    CLICK_BUFFER_MAX: positiveInteger(20_000),
     CLICK_FLUSH_INTERVAL_MS: positiveInteger(1_000),
     CLICK_FLUSH_MAX_BATCH: positiveInteger(500),
     CLICK_FLUSH_MAX_ATTEMPTS: positiveInteger(3),

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseEnv } from "../config/env.js";
 import { Prisma, type PrismaClient } from "../generated/prisma/client.js";
 import { createClickBuffer, type ClickBufferOptions, type ClickEvent } from "./click-buffer.js";
 
@@ -88,6 +89,45 @@ function recordMany(buffer: { record(event: ClickEvent): void }, count: number):
   for (let i = 0; i < count; i++) buffer.record(click());
 }
 
+// Approximates the analytics benchmark run (A8 part 2, R3) that dropped 1,556 clicks.
+// Rates and write cycles are averages inferred from its stored rows, plus the dropped
+// clicks. It drops somewhat more than the real run did, so it is not an exact replay.
+const R3_HELD_AT_START = 1_264;
+const R3_PHASES = [
+  { name: "slowdown", ms: 1_900, clicksPer10Ms: 99, writeMs: 98 },
+  { name: "buffer full", ms: 1_700, clicksPer10Ms: 91, writeMs: 59 },
+  { name: "recovery", ms: 2_300, clicksPer10Ms: 74, writeMs: 44 },
+];
+
+// Replays R3 on the fake clock against a given capacity; everything else uses the server's defaults.
+async function replayR3(capacity?: number) {
+  const env = parseEnv({ DATABASE_URL: "postgresql://u:p@localhost:5432/x", JWT_SECRET: "test-only-".repeat(5) });
+  const { buffer, createMany, allIds } = setup({
+    maxHeld: capacity ?? env.CLICK_BUFFER_MAX,
+    maxBatch: env.CLICK_FLUSH_MAX_BATCH,
+    flushIntervalMs: env.CLICK_FLUSH_INTERVAL_MS,
+    maxAttempts: env.CLICK_FLUSH_MAX_ATTEMPTS,
+  });
+  let writeMs = R3_PHASES[0]!.writeMs;
+  createMany.mockImplementation(
+    ({ data }) => new Promise((resolve) => setTimeout(() => resolve({ count: data.length }), writeMs)),
+  );
+  buffer.start();
+  recordMany(buffer, R3_HELD_AT_START);
+  let sent = R3_HELD_AT_START;
+  for (const phase of R3_PHASES) {
+    writeMs = phase.writeMs;
+    for (let elapsed = 0; elapsed < phase.ms; elapsed += 10) {
+      recordMany(buffer, phase.clicksPer10Ms);
+      sent += phase.clicksPer10Ms;
+      await vi.advanceTimersByTimeAsync(10);
+    }
+  }
+  await vi.advanceTimersByTimeAsync(5_000); // arrivals stop; the backlog is written
+  await buffer.drain(Date.now()); // stops the timer
+  return { stats: buffer.stats(), sent, ids: allIds() };
+}
+
 const ZERO_STATS = {
   written: 0,
   droppedFull: 0,
@@ -131,6 +171,21 @@ describe("createClickBuffer", () => {
       buffer.record(click());
       expect(buffer.stats()).toMatchObject({ droppedFull: 2, held: 10 });
       expect(createMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops clicks in the R3 write slowdown when only 10,000 fit", async () => {
+      const { stats, sent } = await replayR3(10_000);
+
+      expect(stats.droppedFull).toBeGreaterThan(0);
+      expect(stats).toEqual({ ...ZERO_STATS, droppedFull: stats.droppedFull, written: sent - stats.droppedFull });
+    });
+
+    it("writes every click once through the R3 write slowdown at the default capacity", async () => {
+      const { stats, sent, ids } = await replayR3();
+
+      expect(stats).toEqual({ ...ZERO_STATS, written: sent });
+      expect(ids).toHaveLength(sent);
+      expect(new Set(ids).size).toBe(sent);
     });
   });
 

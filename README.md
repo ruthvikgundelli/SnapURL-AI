@@ -168,7 +168,7 @@ The server validates these at startup from `server/.env` (template: `server/.env
 | `APP_ORIGIN` | in production | `http://localhost:5173` | The browser origin allowed by the CSRF guard |
 | `PUBLIC_BASE_URL` | in production | `http://localhost:5050` | The origin short links are served from, used to build `shortUrl` |
 | `LINK_CREATE_LIMIT_PER_MINUTE` | no | `30` | Link creations allowed per user per minute |
-| `CLICK_BUFFER_MAX` | no | `10000` | Most clicks held in memory before new ones are dropped |
+| `CLICK_BUFFER_MAX` | no | `20000` | Most clicks held in memory before new ones are dropped |
 | `CLICK_FLUSH_INTERVAL_MS` | no | `1000` | How often buffered clicks are written |
 | `CLICK_FLUSH_MAX_BATCH` | no | `500` | Most clicks written in one insert; a full batch is written at once |
 | `CLICK_FLUSH_MAX_ATTEMPTS` | no | `3` | Failed write attempts before a batch of clicks is dropped |
