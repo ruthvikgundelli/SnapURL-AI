@@ -18,9 +18,15 @@ function click(linkId = "link-1"): ClickEvent {
   return { linkId, clickedAt: new Date(0), referrer: SECRET_REFERRER, userAgent: SECRET_UA, country: null };
 }
 
-// What PostgreSQL's foreign key raises through Prisma (observed code: P2003, schema.int.test.ts).
+// What PostgreSQL's foreign key raises through a raw Prisma query (observed: P2010 with
+// this cause). insertClicks reports it as P2003; redirect.int.test.ts checks the real one.
 const FK_MESSAGE = "Foreign key constraint violated";
-const fkViolation = () => new Prisma.PrismaClientKnownRequestError(FK_MESSAGE, { code: "P2003", clientVersion: "test" });
+const fkViolation = () =>
+  new Prisma.PrismaClientKnownRequestError(FK_MESSAGE, {
+    code: "P2010",
+    clientVersion: "test",
+    meta: { driverAdapterError: { cause: { kind: "ForeignKeyConstraintViolation" } } },
+  });
 const uniqueViolation = () =>
   new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion: "test" });
 
@@ -45,7 +51,23 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
-// A buffer over a fake createMany. "manual": every call waits until the test
+// Turns the raw insert's six column arrays back into rows, in createMany's argument shape.
+function toCreateManyArgs(sql: TemplateStringsArray, columns: unknown[][]): CreateManyArgs {
+  const [ids, linkIds, clickedAts, referrers, userAgents, countries] = columns as [
+    string[], string[], Date[], (string | null)[], (string | null)[], (string | null)[],
+  ];
+  const data = ids.map((id, i) => ({
+    id,
+    linkId: linkIds[i]!,
+    clickedAt: clickedAts[i]!,
+    referrer: referrers[i]!,
+    userAgent: userAgents[i]!,
+    country: countries[i]!,
+  }));
+  return { data, skipDuplicates: sql.join("?").includes("ON CONFLICT DO NOTHING") };
+}
+
+// A buffer over a fake insert, recorded as createMany calls. "manual": every call waits until the test
 // settles it through `pending`. "auto": every call succeeds at once.
 function setup(options: Partial<Omit<ClickBufferOptions, "prisma" | "log">> = {}, respond: "manual" | "auto" = "manual") {
   const pending: Array<Deferred<{ count: number }>> = [];
@@ -61,6 +83,8 @@ function setup(options: Partial<Omit<ClickBufferOptions, "prisma" | "log">> = {}
       active--;
     });
   });
+  const executeRaw = async (sql: TemplateStringsArray, ...columns: unknown[][]) =>
+    (await createMany(toCreateManyArgs(sql, columns))).count;
   // The links that still exist; the link lookup answers from this set.
   const links = new Set(["link-1"]);
   const findMany = vi.fn(async (args: { where: { id: { in: string[] } } }) =>
@@ -69,7 +93,7 @@ function setup(options: Partial<Omit<ClickBufferOptions, "prisma" | "log">> = {}
   let next = 0;
   const log = vi.fn();
   const buffer = createClickBuffer({
-    prisma: { click: { createMany }, link: { findMany } } as unknown as PrismaClient,
+    prisma: { $executeRaw: executeRaw, link: { findMany } } as unknown as PrismaClient,
     maxHeld: 100,
     flushIntervalMs: 1000,
     maxBatch: 100,
@@ -243,7 +267,7 @@ describe("createClickBuffer", () => {
       expect(buffer.stats()).toEqual({ ...ZERO_STATS, written: 2 });
     });
 
-    it("always passes skipDuplicates: true", async () => {
+    it("always writes every field and skips duplicates", async () => {
       const { buffer, createMany } = setup({}, "auto");
       buffer.record(click());
 
