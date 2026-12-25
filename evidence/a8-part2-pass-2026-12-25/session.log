@@ -1,0 +1,37 @@
+13:43:29 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:43:29 guard ok: server 77933 is connected only to snapurl_bench
+13:43:29 W start rows=11415639
+13:43:40 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:43:44 W end rows=11585546 redirect_rc=0 load_rc=0 extra_checks=0
+13:43:51 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:43:51 guard ok: server 77933 is connected only to snapurl_bench
+13:43:51 B1 start rows=11585546
+13:44:22 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:44:26 B1 end rows=12106819 redirect_rc=0 load_rc=0 extra_checks=0
+13:44:33 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:44:33 guard ok: server 77933 is connected only to snapurl_bench
+13:44:33 R1 start rows=12106819
+13:45:05 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:45:10 R1 end rows=12634530 redirect_rc=0 load_rc=0 extra_checks=0
+13:45:17 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:45:18 guard ok: server 77933 is connected only to snapurl_bench
+13:45:18 B2 start rows=12634530
+13:45:49 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:45:53 B2 end rows=13149316 redirect_rc=0 load_rc=0 extra_checks=0
+13:46:00 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:46:00 guard ok: server 77933 is connected only to snapurl_bench
+13:46:00 R2 start rows=13149316
+13:46:32 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:46:36 R2 end rows=13679755 redirect_rc=0 load_rc=0 extra_checks=0
+13:46:44 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:46:44 guard ok: server 77933 is connected only to snapurl_bench
+13:46:44 B3 start rows=13679755
+13:47:15 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:47:20 B3 end rows=14183213 redirect_rc=0 load_rc=0 extra_checks=0
+13:47:27 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:47:27 guard ok: server 77933 is connected only to snapurl_bench
+13:47:29 R3 start rows=14183213
+13:48:01 conditions ok: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported by this Mac
+13:48:06 R3 end rows=14637375 redirect_rc=0 load_rc=0 extra_checks=0
+13:48:06 server exit 0
+13:48:10 DONE, exit 0 (0 pass, 1 fail, 2 inconclusive)

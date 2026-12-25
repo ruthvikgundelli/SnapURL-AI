@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-22 · Branch: `feature/analytics` (local, not pushed), from `fix/cubot-bot-filter` at `2db3ccf` · `develop` and `origin/develop` are both at `3916f13`
+Last updated: 2026-12-25 · Branch: `feature/analytics` (local, not pushed), from `fix/cubot-bot-filter` at `2db3ccf` · `develop` and `origin/develop` are both at `3916f13`
 
 ## Milestones
 | # | Milestone | Status |
@@ -9,7 +9,7 @@ Last updated: 2026-12-22 · Branch: `feature/analytics` (local, not pushed), fro
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
-| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **In progress:** plan approved 2026-12-22 (`docs/MILESTONE-4-PLAN.md`); prerequisite P0 done (`2db3ccf`) |
+| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **In progress:** plan approved 2026-12-22 (`docs/MILESTONE-4-PLAN.md`); prerequisite P0 done (`2db3ccf`); A8 part 2 passed 2026-12-25, A8 as a whole not complete |
 | 5–7 | AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -427,8 +427,13 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
   - Baseline at `3916f13`: typecheck ✅, build ✅, unit 504/504 ✅, integration 110/110 ✅. The new tests failed before the fix (3 failed, 19 passed in `bot-filter.test.ts`).
   - Verified with the P0 changes: typecheck ✅, build ✅, unit 511/511 ✅, integration 110/110 ✅ (`snapurl_test` only), `git diff --check` clean.
   - P0 commit: made by Claude after the developer's explicit approval; parent `3916f13`, exactly the 3 approved files (20 insertions, 3 deletions). Not pushed.
-- **A1** save the plan and correct this file: in review (branch `feature/analytics`). Documentation only, so no tests were run.
-- Next: **A2** (User-Agent classifier), after A1 is approved.
+- **A1** save the plan and correct this file: done, `f365362`. Documentation only, so no tests were run.
+- **A2–A7** are committed on `feature/analytics`, not pushed; see `git log`.
+- **A8** performance check: **in progress, not complete**. Full results: `docs/benchmarks.md`.
+  - Part 1 (report speed): the 1M-click account met its target, but has not been re-timed in the same conditions since `f184665` changed that report. The small-link 365-day target (under 50 ms) is **not met**; the developer accepted it as a documented limitation and the target is unchanged.
+  - Part 2 (redirects under report load): **passed** on 2026-12-25 at `f184665`. Median p99 ratio 1.0 (limit 2.0), 3,221,736 clicks recorded and written, 0 dropped. Baseline p99 spread was exactly at the 25% limit, and pair 3 was slower (p99 ratio 1.6) for an unexplained reason. Two earlier runs failed and one was inconclusive.
+  - Evidence: `evidence/a8-part2-pass-2026-12-25/`.
+- **A9** is on hold until the developer reviews A8.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -460,7 +465,7 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
 - `snapurl_dev` also has the T13 live-check account `t13-live-check@example.com` with 31 links (code `pwksze1` with 22 clicks, plus 30 links from the rate-limit check; alias `t13-live` was deleted in the check); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T14 live-check account `t14-live-check@example.com` with 1 link (alias `t14-live`, expiring 2026-12-17T04:44:03.013Z) and its 2 clicks; the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T15 live-check account `t15-live-check@example.com` with 1 link (alias `t15-live`) and its 1 click (the browser-UA GET; the plain curl GET was not counted); the password was not kept; keep it for now (not to be deleted without approval)
-- `snapurl_bench` (T16) keeps its 1 user, 10,000 links and 1,232,503 click rows so the benchmark can be repeated; dropping it (`dropdb snapurl_bench`, permanent) is the developer's decision
+- `snapurl_bench` (T16 and A8) held 14,637,375 click rows after A8 part 2 (1,232,503 after T16), kept so the benchmarks can be repeated; dropping it (`dropdb snapurl_bench`, permanent) is the developer's decision
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client

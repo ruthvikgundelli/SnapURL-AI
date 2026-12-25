@@ -1,0 +1,8 @@
+rows 11415639
+heap 1090478080
+clicks_pkey 360071168
+clicks_link_id_clicked_at_idx 1296662528
+snapurl_bench 11426031 133 75
+snapurl_dev 6480 49 52
+snapurl_test 22729155 152426 1344
+vac 10 13 1 3

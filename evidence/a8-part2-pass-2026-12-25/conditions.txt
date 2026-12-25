@@ -1,0 +1,72 @@
+== before 13:43:28
+{ 1.69 2.58 2.97 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; 0:51 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1210.25M  free = 837.75M  (encrypted)
+== W 13:43:29
+{ 1.69 2.58 2.97 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; 0:51 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1210.25M  free = 837.75M  (encrypted)
+== B1 13:43:51
+{ 1.99 2.58 2.96 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; 0:51 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1210.25M  free = 837.75M  (encrypted)
+== R1 13:44:33
+{ 2.57 2.66 2.97 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; (no estimate) present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1210.25M  free = 837.75M  (encrypted)
+== B2 13:45:18
+{ 2.90 2.73 2.98 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; (no estimate) present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1210.25M  free = 837.75M  (encrypted)
+== R2 13:46:00
+{ 3.35 2.89 3.03 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; (no estimate) present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1210.25M  free = 837.75M  (encrypted)
+== B3 13:46:44
+{ 3.16 2.93 3.03 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; 0:56 remaining present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1210.25M  free = 837.75M  (encrypted)
+== R3 13:47:27
+{ 4.11 3.24 3.14 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; (no estimate) present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1210.25M  free = 837.75M  (encrypted)
+== after 13:48:09
+{ 5.12 3.61 3.28 }
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=23593059)	92%; charging; (no estimate) present: true
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+total = 2048.00M  used = 1186.31M  free = 861.69M  (encrypted)

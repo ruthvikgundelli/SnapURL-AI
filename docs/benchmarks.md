@@ -115,7 +115,7 @@ With no cache, the redirect served about 9,100–9,900 requests per second at 50
 
 # Analytics benchmark (Milestone 4, A8 part 1, interim)
 
-Recorded 2026-12-22 on `snapurl_bench`. Part 1 covers report speed only. Part 2, the redirect check with and without reports, hasn't run yet.
+Recorded 2026-12-22 on `snapurl_bench`. Part 1 covers report speed only. Part 2, the redirect check with and without reports, **passed on 2026-12-25** after earlier failed runs; see the next section.
 
 ## Setup
 - **Server:** the production build of `feature/analytics` at `86c7ff0`, with the covering index `clicks (link_id, clicked_at, referrer, user_agent)`.
@@ -133,7 +133,7 @@ Two runs of the same command, with the same data and build. Medians in ms:
 
 Run 2 also recorded per-query timings in the server. Both runs had 0 failures.
 
-The whole-account target passes in both runs. The small-link 365-day target **missed in run 1 and passed narrowly in run 2, with one request at 58 ms**. That isn't a reliable pass, so the small-link target is recorded as **unverified**.
+The whole-account target passes in both runs. The small-link 365-day target **missed in run 1 and passed narrowly in run 2, with one request at 58 ms**. That isn't a reliable pass, so the small-link target is recorded as **not met**.
 
 Before the covering index, the whole-account 365-day report failed with a 5 s statement timeout (Prisma P2028).
 
@@ -171,6 +171,178 @@ A direct psql test isolated the effect. Each query ran 10 times in read-only Rep
 
 ## Status
 - The whole-account target is met.
-- The small-link 365-day target is **unverified and sensitive to measurement conditions**. It stays at 50 ms, unchanged.
+- The small-link 365-day target is **not met and sensitive to measurement conditions**. It stays at 50 ms, unchanged.
 - No query, benchmark, index or architecture change has been made on the strength of these results.
-- Part 2 (redirect safety) is still to run.
+- Part 2 (redirect safety) failed twice and was inconclusive once on 2026-12-23, then passed on 2026-12-25.
+
+# Redirects under report load (Milestone 4, A8 part 2)
+
+> **Status: PASSED on 2026-12-25 (run 4, `f184665`).** Runs 1 and 2 failed and run 3 was inconclusive, all on 2026-12-23. Those results stand as recorded. The targets are unchanged. This covers part 2 only, not all of A8.
+
+## Method
+- Database `snapurl_bench`, production build. A 10 s warm-up is discarded.
+- Three pairs, alternating **B** (redirects only) and **R** (redirects plus reports). Each run is `bench:redirect -- random`: 50 connections for 30 s.
+- During R, `bench:analytics -- load` starts two whole-account 365-day reports every 1.2 s, 50 in all.
+- **Targets:** median p99 ratio (R ÷ B) at most 2.0, and no redirect errors, timeouts, non-302 replies or dropped clicks.
+
+## Summary
+| | Run 1 (07:19) | Run 2 (09:25) |
+|---|---|---|
+| Code | `464c82b` (same server code as `86c7ff0`) | `4909ffc` |
+| Power | battery | AC |
+| Median p99 ratio (at most 2.0) | 1.125, met | **4.0, missed** |
+| Dropped clicks (0) | **1,556, missed** | 0, met |
+| Errors / timeouts / non-302 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Failed reports | 0 of 150 | 0 of 150 |
+| **Result** | **FAIL** | **FAIL** |
+
+Between runs 1 and 2, the click buffer default went from 10,000 to 20,000 (`a3c0abf`), buffered clicks stopped retaining full headers (`7f5e605`), and batches were inserted with one `unnest` statement (`4909ffc`).
+
+| | Run 3 (2026-12-23, 13:34) | Run 4 (2026-12-25, 13:43) |
+|---|---|---|
+| Code | `960a867` | `f184665` |
+| Power | AC | AC |
+| Median p99 ratio (at most 2.0) | 1.0 | 1.0, met |
+| Baseline p99, B1 / B2 / B3 (within 25%) | **12 / 5 / 4 ms, missed** | 4 / 4 / 5 ms, met at the limit |
+| Dropped clicks (0) | 0 | 0, met |
+| Errors / timeouts / non-302 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Failed reports | 0 of 150 | 0 of 150 |
+| **Result** | **INCONCLUSIVE** | **PASS** |
+
+Before run 3, at most two reports could run at once, with 20 more waiting (`960a867`). Before run 4, the account report was changed to read each click once (`f184665`). Run 3's unstable baseline makes its ratio unusable. Its median report times were 7.6–10.8 s.
+
+## Run 1: clicks dropped
+| Run | Req/s | p50 ms | p97.5 ms | p99 ms | max ms | Report p50 ms | Click rows at start |
+|---|---|---|---|---|---|---|---|
+| B1 | 9,987 | 2 | 23 | 24 | 74 | – | 2,328,058 |
+| R1 | 9,604 | 2 | 25 | 27 | 56 | 2,238 | 2,627,681 |
+| B2 | 9,925 | 2 | 23 | 24 | 101 | – | 2,915,841 |
+| R2 | 9,717 | 2 | 26 | 27 | 49 | 1,429 | 3,213,588 |
+| B3 | 9,646 | 2 | 24 | 25 | 127 | – | 3,505,132 |
+| R3 | 9,256 | 2 | 26 | 27 | 46 | 1,553 | 3,794,544 |
+
+| Ratio, R ÷ B | Pair 1 | Pair 2 | Pair 3 | Median |
+|---|---|---|---|---|
+| p50 | 1.00 | 1.00 | 1.00 | 1.00 |
+| p97.5 | 1.09 | 1.13 | 1.08 | 1.09 |
+| p99 | 1.125 | 1.125 | 1.08 | 1.125 |
+| Req/s | 0.96 | 0.98 | 0.96 | 0.96 |
+
+All 1,556 drops happened in R3 because the 10,000-click buffer was full. The shutdown summary shows 1,838,219 written, equal to the rows added. Why inserts fell behind was not established.
+
+## Run 2: no drops, slower redirects
+| Run | Req/s | p50 ms | p97.5 ms | p99 ms | max ms | Report p50 ms | Click rows at start |
+|---|---|---|---|---|---|---|---|
+| B1 | 16,907 | 2 | 4 | 4 | 50 | – | 4,431,846 |
+| R1 | 12,370 | 3 | 11 | 15 | 130 | 2,339 | 4,939,104 |
+| B2 | 16,810 | 2 | 4 | 4 | 37 | – | 5,310,242 |
+| R2 | 12,090 | 3 | 12 | 16 | 128 | 2,390 | 5,814,529 |
+| B3 | 16,022 | 2 | 4 | 5 | 64 | – | 6,177,231 |
+| R3 | 9,783 | 3 | 22 | 34 | 168 | 3,751 | 6,657,981 |
+
+| Ratio, R ÷ B | Pair 1 | Pair 2 | Pair 3 | Median |
+|---|---|---|---|---|
+| p50 | 1.50 | 1.50 | 1.50 | 1.50 |
+| p97.5 | 2.75 | 3.00 | 5.50 | 3.00 |
+| p99 | 3.75 | 4.00 | 6.80 | **4.00** |
+| Req/s | 0.73 | 0.72 | 0.61 | 0.72 |
+
+All 2,686,706 clicks recorded were accepted, written and found in PostgreSQL.
+
+**Reading the two ratios:** baseline p99 fell from 24–25 ms to 4–5 ms between the runs. With reports it was 27 ms in run 1 and 15, 16 and 34 ms in run 2. The higher ratio therefore partly reflects a much faster baseline. Code, power source and table size all changed, so the runs don't isolate the effect of any one change. The target is a ratio, and run 2 missed it.
+
+## Diagnostic: inconclusive
+One B/R pair ran at 09:58 on `4909ffc`, on AC power. A probe timed connection acquisition and the query round trip separately. It was not an A8 run.
+
+| | B1 | R1 |
+|---|---|---|
+| Req/s | 16,450 | 16,646 |
+| p99 ms (client) | 4 | 5 |
+| Acquisition, reused connection, mean / p99 ms | 1.57 / 2.98 | 2.01 / 3.78 |
+| Query round trip, mean / p99 ms | 0.58 / 1.91 | 0.39 / 1.79 |
+| Connections used by lookups, mean | 9.54 | 6.53 |
+| Connections used by report transactions, mean | 0.00 | 2.87 |
+
+- The p99 ratio was 1.25, so **the slowdown did not reproduce** and its cause remains unknown.
+- All 1,148,182 clicks were written; none were dropped.
+- The server's records show seven unfinished requests at the very end of R1. The load client reported no errors. They were most likely cut off when it stopped, but that wasn't observed directly.
+- Acquisition includes handover and Node scheduling, so it isn't pure queueing. Round trip isn't PostgreSQL execution time.
+
+## Run 4: passed
+Ran once on 2026-12-25 at 13:43 on `f184665`, on AC power with Low Power Mode off and thermal state 0. The full output is in `evidence/a8-part2-pass-2026-12-25/`.
+
+### Measured results
+| Run | Req/s | Redirects | p50 ms | p97.5 ms | p99 ms | max ms | Report p50 / max ms | Click rows at start |
+|---|---|---|---|---|---|---|---|---|
+| B1 | 17,375 | 521,222 | 2 | 4 | 4 | 32 | – | 11,585,546 |
+| R1 | 17,589 | 527,660 | 2 | 4 | 4 | 41 | 755 / 816 | 12,106,819 |
+| B2 | 17,159 | 514,735 | 2 | 4 | 4 | 78 | – | 12,634,530 |
+| R2 | 17,679 | 530,388 | 2 | 4 | 4 | 35 | 756 / 875 | 13,149,316 |
+| B3 | 16,780 | 503,407 | 2 | 4 | 5 | 42 | – | 13,679,755 |
+| R3 | 15,137 | 454,111 | 2 | 6 | 8 | 72 | 924 / 1,371 | 14,183,213 |
+
+| Ratio, R ÷ B | Pair 1 | Pair 2 | Pair 3 | Median |
+|---|---|---|---|---|
+| p50 | 1.00 | 1.00 | 1.00 | 1.00 |
+| p97.5 | 1.00 | 1.00 | 1.50 | 1.00 |
+| p99 | 1.00 | 1.00 | 1.60 | **1.00** |
+| Req/s | 1.01 | 1.03 | 0.90 | 1.01 |
+
+### Acceptance criteria
+| Criterion | Measured | Result |
+|---|---|---|
+| Median p99 ratio at most 2.0 | 1.0 | Met |
+| Baseline p99 within 25% across B1–B3 | 4, 4 and 5 ms (5 ÷ 4 = 1.25) | Met, **exactly at the limit** |
+| At least 100,000 redirects per run | 454,111–530,388 | Met |
+| No redirect errors, timeouts or non-302 replies | 0 / 0 / 0 | Met |
+| No failed reports | 0 of 150 | Met |
+| At least 2 report requests in flight at once in each R run | peaks of 2, 2 and 4 | Met |
+| No dropped clicks, and every click accounted for | 0 dropped, all counts equal | Met |
+
+### Click accounting
+These totals include the discarded warm-up.
+
+| Count | Clicks |
+|---|---|
+| Recorded | 3,221,736 |
+| Accepted by the buffer | 3,221,736 |
+| Written, by the buffer's counter | 3,221,736 |
+| Written, by completed INSERTs | 3,221,736 |
+| Rows added in PostgreSQL (11,415,639 → 14,637,375) | 3,221,736 |
+| Refused, or dropped because the buffer was full | 0 |
+| Dropped after retries, for deleted links, or at shutdown | 0 |
+| Still held at the end | 0 |
+
+The load client counted 3,221,419 redirects. The other 317 are the runner's own check requests plus an assumed one unfinished request per connection when each run stopped (310). That assumption matches the row count, but those requests weren't observed individually.
+
+The fullest the buffer got was 11,344 of 20,000 clicks, in B1. The longest gap between inserts in that run was about 1 s.
+
+### What "in flight" means
+The figure is the most report requests the load client had started and not yet finished at the same moment. It shows that report requests overlapped. It does **not** show how many reports were executing: some may have been waiting in the server's report queue. Active report slots and PostgreSQL concurrency were not measured.
+
+Of the 150 reports, 142 finished while redirects were running (48, 48 and 46 per run). Two in each R run started after redirects had ended.
+
+### Pair 3 was slower
+**Measured:**
+- p99 rose from 5 ms in B3 to 8 ms in R3, and throughput fell by 10%. Pairs 1 and 2 showed no increase in p99.
+- R3 also had the slowest reports, and its insert p99 was 50.8 ms, against 23 ms in R1 and 22 ms in R2. B1 reached 47.2 ms without a redirect slowdown.
+- The 1-minute load was 4.11 when R3 started, the highest of any run.
+- The autovacuum, analyze and checkpoint activity seen in earlier runs was not seen during R3.
+
+**Interpretation:** the cause is not established. Higher load came with the slowdown, but that doesn't show it caused it.
+
+### Interpretation of the result
+- The original criteria were met, so part 2 passes. The baseline had no margin: a 6 ms p99 in B3 would have made the run inconclusive.
+- Reports took 0.76–0.92 s at the median, against 7.6–10.8 s in run 3. That is consistent with the `f184665` change, but the runs were on different days with different table sizes, so it isn't a controlled comparison.
+- One passing run on one laptop doesn't show how often the test would pass.
+
+## Limitations
+- One laptop ran the client, the server and PostgreSQL. Only one account requested reports.
+- autocannon reports whole milliseconds, so ratios over a 4–5 ms baseline are coarse.
+- Runs 2, 3 and 4 and the diagnostic also ran measurement probes; run 1 did not.
+- The click table grew throughout. A separate 20 s redirect check between runs 1 and 2 added 194,093 rows.
+
+## Status
+- A8 part 2 is **passed**, on run 4 only. Runs 1 and 2 remain failures, and run 3 and the diagnostic remain inconclusive.
+- The cause of run 2's slowdown was not proven by a controlled test, and the pair 3 slowdown in run 4 is unexplained.
+- A8 as a whole is **not complete**. The small-link 365-day target is still not met (accepted as a documented limitation), and the whole-account report has not been re-timed in part 1's conditions since `f184665`.
