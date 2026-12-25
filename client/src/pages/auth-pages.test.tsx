@@ -87,7 +87,7 @@ function renderAt(path: string, children: ReactNode) {
 
 const renderApp = (path: string) => renderAt(path, <App />)
 
-// The app has no private page until B4, so these routes add one.
+// Stand-ins for the home and private pages, so these tests don't depend on them.
 const renderPages = (path: string, extra?: ReactNode) =>
   renderAt(
     path,
@@ -375,7 +375,7 @@ describe('a login and an older session check', () => {
 describe('header', () => {
   const linkNames = () => header().getAllByRole('link').map((link) => link.textContent)
 
-  it('shows only the home link while checking, then the logout button', async () => {
+  it('shows only the home link while checking, then My Links and the logout button', async () => {
     const me = deferred()
     stubApi({ me: me.answer })
     renderPages('/')
@@ -384,7 +384,8 @@ describe('header', () => {
     expect(isLoggedIn()).toBe(false)
     await me.send(loggedIn())
     expect(await findLogout()).toBeTruthy()
-    expect(linkNames()).toEqual(['SnapURL-AI'])
+    expect(linkNames()).toEqual(['SnapURL-AI', 'My Links'])
+    expect(header().getByRole('link', { name: 'My Links' }).getAttribute('href')).toBe('/links')
   })
 
   it.each([

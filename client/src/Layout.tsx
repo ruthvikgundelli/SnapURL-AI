@@ -54,9 +54,12 @@ export function Layout() {
           SnapURL-AI
         </Link>
         {session.status === 'logged-in' && (
-          <button onClick={logOut} disabled={sending} className={`${linkStyle} disabled:opacity-60`}>
-            Log out on all devices
-          </button>
+          <>
+            <Link to="/links" className={linkStyle}>My Links</Link>
+            <button onClick={logOut} disabled={sending} className={`${linkStyle} disabled:opacity-60`}>
+              Log out on all devices
+            </button>
+          </>
         )}
         {(session.status === 'logged-out' || session.status === 'error') && (
           <>

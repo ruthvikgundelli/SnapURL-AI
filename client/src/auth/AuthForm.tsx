@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation } from 'react-router'
-import { ApiError, type Credentials, type User } from '../api.ts'
+import type { Credentials, User } from '../api.ts'
+import { Field } from '../Field.tsx'
+import { errorStyle, issueFor, userMessage } from '../form-errors.ts'
 import { useSession } from './session-context.ts'
 
 type FormError = { email?: string; password?: string; general?: string }
@@ -16,49 +18,9 @@ type Props = {
   other: { question: string; label: string; to: string }
 }
 
-// The API writes these messages for users. Any other failure gets a fixed text,
-// so an unexpected response can't put internal details on the page.
-const USER_FACING = [0, 400, 401, 403, 409, 429, 503] // 0: no response, message from api.ts
-
-function waitText(seconds: number): string {
-  const [amount, unit] = seconds < 60 ? [seconds, 'second'] : [Math.ceil(seconds / 60), 'minute']
-  return `Try again in about ${amount} ${unit}${amount === 1 ? '' : 's'}.`
-}
-
 function toFormError(error: unknown): FormError {
-  if (!(error instanceof ApiError) || !USER_FACING.includes(error.status)) {
-    return { general: 'Something went wrong. Please try again.' }
-  }
-  const issueFor = (field: string) => error.issues.find((issue) => issue.path === field)?.message
-  const fields = { email: issueFor('email'), password: issueFor('password') }
-  if (fields.email || fields.password) return fields
-  if (error.status === 429 && error.retryAfterSeconds !== null) {
-    return { general: `${error.message}. ${waitText(error.retryAfterSeconds)}` }
-  }
-  return { general: error.message }
-}
-
-const errorStyle = 'text-sm text-red-700'
-
-type FieldProps = ComponentProps<'input'> & { id: string; label: string; hint?: string; error?: string }
-
-function Field({ id, label, hint, error, ...input }: FieldProps) {
-  const notes = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ')
-  return (
-    <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-sm font-medium text-slate-900">{label}</label>
-      <input
-        {...input}
-        id={id}
-        required
-        aria-invalid={error !== undefined}
-        aria-describedby={notes || undefined}
-        className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-slate-900 aria-invalid:border-red-700"
-      />
-      {hint && <p id={`${id}-hint`} className="text-sm text-slate-600">{hint}</p>}
-      {error && <p id={`${id}-error`} className={errorStyle}>{error}</p>}
-    </div>
-  )
+  const fields = { email: issueFor(error, 'email'), password: issueFor(error, 'password') }
+  return fields.email || fields.password ? fields : { general: userMessage(error) }
 }
 
 // The login and register pages differ only in their props.
@@ -110,6 +72,7 @@ export function AuthForm(props: Props) {
           error={error?.email}
           ref={emailRef}
           type="email"
+          required
           autoComplete="username"
           value={email}
           onChange={(event) => setEmail(event.target.value)}
@@ -122,6 +85,7 @@ export function AuthForm(props: Props) {
           error={error?.password}
           ref={passwordRef}
           type="password"
+          required
           autoComplete={props.passwordAutoComplete}
           minLength={props.passwordMinLength}
           value={password}
