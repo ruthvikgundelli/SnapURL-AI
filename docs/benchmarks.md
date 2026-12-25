@@ -115,7 +115,7 @@ With no cache, the redirect served about 9,100–9,900 requests per second at 50
 
 # Analytics benchmark (Milestone 4, A8 part 1, interim)
 
-Recorded 2026-12-22 on `snapurl_bench`. Part 1 covers report speed only. Part 2, the redirect check with and without reports, **passed on 2026-12-25** after earlier failed runs; see the next section.
+Recorded 2026-12-22 on `snapurl_bench`. Part 1 covers report speed only. Part 2, the redirect check with and without reports, **passed on 2026-12-25** after earlier failed runs; see "Redirects under report load" below. The whole-account report was re-timed on 2026-12-25; see "Report speed retest" below.
 
 ## Setup
 - **Server:** the production build of `feature/analytics` at `86c7ff0`, with the covering index `clicks (link_id, clicked_at, referrer, user_agent)`.
@@ -174,6 +174,68 @@ A direct psql test isolated the effect. Each query ran 10 times in read-only Rep
 - The small-link 365-day target is **not met and sensitive to measurement conditions**. It stays at 50 ms, unchanged.
 - No query, benchmark, index or architecture change has been made on the strength of these results.
 - Part 2 (redirect safety) failed twice and was inconclusive once on 2026-12-23, then passed on 2026-12-25.
+
+# Report speed retest (Milestone 4, A8 part 1)
+
+> **Status: the 1M-click account target is MET (2026-12-25, 14:34–14:36, one run).** The small-link 365-day target is still not met. That limitation was already accepted and isn't reopened here.
+
+The whole-account report was re-timed because `f184665` changed its SQL after the December 22 runs. The output is in `evidence/a8-part1-pass-2026-12-25/`.
+
+## Method
+- `npm run bench:analytics -- time`, unchanged, run once: 10 requests per target and range, starts 1.1 s apart, client round trip.
+- The production build with the server code of `f184665` (HEAD was `9223ef3`, which changed only documentation and evidence).
+- `snapurl_bench` with 14,637,375 click rows. The added clicks belong to other links, not to the demo account the reports read.
+- **Target (unchanged):** under 1.5 s for 30 and 365 days. As before, the median is compared with it.
+
+## Measured results
+| Whole account | First ms | Median ms | Min ms | Max ms | Failures | Result |
+|---|---|---|---|---|---|---|
+| 30 days | 236 | **206** | 202 | 236 | 0 of 10 | Met |
+| 365 days | 460 | **456** | 447 | 466 | 0 of 10 | Met |
+
+The command always times every target, so these rows were measured too:
+
+| Target | Days | First ms | Median ms | Min ms | Max ms | Failures |
+|---|---|---|---|---|---|---|
+| `demo-survey` (small link) | 30 | 47 | 37 | 29 | 47 | 0 of 10 |
+| `demo-survey` (small link) | 365 | 80 | **72** | 71 | 80 | 0 of 10 |
+| `demo-idle` (no clicks) | 30 | 13 | 13 | 9 | 16 | 0 of 10 |
+| `demo-idle` (no clicks) | 365 | 14 | 14 | 12 | 29 | 0 of 10 |
+| `demo-launch` (busiest link) | 30 | 106 | 97 | 94 | 106 | 0 of 10 |
+| `demo-launch` (busiest link) | 365 | 237 | 235 | 233 | 238 | 0 of 10 |
+
+The small link met its 50 ms target for 30 days and missed it for 365 days (60 and 47 ms on December 22).
+
+## Compared with December 22
+Whole account, in ms. All rows had 0 failures.
+
+| Run | Days | First | Median | Min | Max | Retest median against this run |
+|---|---|---|---|---|---|---|
+| Run 1 | 30 | 322 | 224 | 215 | 322 | 8% lower |
+| Run 1 | 365 | 842 | 834 | 807 | 850 | 45% lower |
+| Run 2 (server also profiled) | 30 | 342 | 229 | 219 | 342 | 10% lower |
+| Run 2 (server also profiled) | 365 | 900 | 909 | 880 | 1,014 | 50% lower |
+
+## Safety checks
+**Before the run,** all of these passed:
+- expected HEAD, no uncommitted server changes, and a build containing the new account SQL;
+- AC power, Low Power Mode off, thermal state 0, and a 1-minute load of 2.31 (limit 4). macOS reported no CPU speed limit value;
+- port 5050 free;
+- a local `snapurl_bench` with no other clients and no vacuum running, and the server connected only to that database.
+
+An earlier start at 14:27 was refused because the load was 7.54. No server was started and no request was sent, so the benchmark ran only once.
+
+**Afterwards:**
+- PostgreSQL's insert, update and delete counters, for the database and for each table, were identical before and after.
+- `clicks` held 14,637,375 rows, the same number as after part 2. The rows were counted only after the run, so that counting couldn't load data into memory first.
+- The server shut down cleanly: 0 clicks written and 0 dropped.
+- Power and thermal state were unchanged, and the load was 1.91.
+
+## Interpretation
+- The whole-account target is met with a wide margin on this laptop: the 365-day median is about 30% of the limit.
+- The faster 365-day report is consistent with `f184665`, which reads each click once. This isn't a controlled comparison: the table was about 6.6 times larger, the 365-day window had moved by about three days, and other server changes were made in between.
+- Why the small-link 365-day median was higher than on December 22 wasn't investigated. Its report SQL hasn't changed since then.
+- This is one run, with one report at a time, on one laptop.
 
 # Redirects under report load (Milestone 4, A8 part 2)
 
@@ -345,4 +407,5 @@ Of the 150 reports, 142 finished while redirects were running (48, 48 and 46 per
 ## Status
 - A8 part 2 is **passed**, on run 4 only. Runs 1 and 2 remain failures, and run 3 and the diagnostic remain inconclusive.
 - The cause of run 2's slowdown was not proven by a controlled test, and the pair 3 slowdown in run 4 is unexplained.
-- A8 as a whole is **not complete**. The small-link 365-day target is still not met (accepted as a documented limitation), and the whole-account report has not been re-timed in part 1's conditions since `f184665`.
+- The whole-account report has since been re-timed in part 1's conditions and meets its target; see "Report speed retest" above. The small-link 365-day target is still not met (accepted as a documented limitation).
+- Both parts of A8 have now been measured on the `f184665` server code. A8 isn't marked complete until the developer has reviewed it.

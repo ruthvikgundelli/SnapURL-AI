@@ -1,0 +1,8 @@
+14:27:53 conditions: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported, load { 7.54 4.06 3.27 }
+14:27:53 REFUSED, benchmark not run: 1-minute load is above 4
+14:34:30 conditions: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported, load { 2.31 3.08 3.06 }
+14:34:31 preflight passed: server 90622 is connected only to snapurl_bench
+14:34:31 benchmark start
+14:36:01 benchmark end, exit 0, load { 1.91 2.74 2.93 }
+14:36:01 conditions: AC power, Low Power Mode off, thermal state 0, CPU_Speed_Limit not reported, load { 1.91 2.74 2.93 }
+14:36:01 server 90622 exit 0

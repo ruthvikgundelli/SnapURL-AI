@@ -9,7 +9,7 @@ Last updated: 2026-12-25 · Branch: `feature/analytics` (local, not pushed), fro
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
-| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **In progress:** plan approved 2026-12-22 (`docs/MILESTONE-4-PLAN.md`); prerequisite P0 done (`2db3ccf`); A8 part 2 passed 2026-12-25, A8 as a whole not complete |
+| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **In progress:** plan approved 2026-12-22 (`docs/MILESTONE-4-PLAN.md`); prerequisite P0 done (`2db3ccf`); A8 part 2 and the part 1 whole-account retest passed 2026-12-25; A8 awaits the developer's review |
 | 5–7 | AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -429,10 +429,10 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
   - P0 commit: made by Claude after the developer's explicit approval; parent `3916f13`, exactly the 3 approved files (20 insertions, 3 deletions). Not pushed.
 - **A1** save the plan and correct this file: done, `f365362`. Documentation only, so no tests were run.
 - **A2–A7** are committed on `feature/analytics`, not pushed; see `git log`.
-- **A8** performance check: **in progress, not complete**. Full results: `docs/benchmarks.md`.
-  - Part 1 (report speed): the 1M-click account met its target, but has not been re-timed in the same conditions since `f184665` changed that report. The small-link 365-day target (under 50 ms) is **not met**; the developer accepted it as a documented limitation and the target is unchanged.
+- **A8** performance check: **measured, awaiting the developer's review; not marked complete**. Full results: `docs/benchmarks.md`.
+  - Part 1 (report speed): the 1M-click account **meets its target** (under 1.5 s). Re-timed once on 2026-12-25 with the `f184665` server code: medians 206 ms (30 days) and 456 ms (365 days), 0 failures, no rows written. The small-link 365-day target (under 50 ms) is **not met**; the developer accepted it as a documented limitation and the target is unchanged. Its median was 72 ms in the retest.
   - Part 2 (redirects under report load): **passed** on 2026-12-25 at `f184665`. Median p99 ratio 1.0 (limit 2.0), 3,221,736 clicks recorded and written, 0 dropped. Baseline p99 spread was exactly at the 25% limit, and pair 3 was slower (p99 ratio 1.6) for an unexplained reason. Two earlier runs failed and one was inconclusive.
-  - Evidence: `evidence/a8-part2-pass-2026-12-25/`.
+  - Evidence: `evidence/a8-part1-pass-2026-12-25/` and `evidence/a8-part2-pass-2026-12-25/`.
 - **A9** is on hold until the developer reviews A8.
 
 ## Deferred (with when)
