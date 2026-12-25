@@ -61,7 +61,7 @@ The `client/` and `server/` folders are separate npm projects, each with its own
 
 ## Prerequisites
 
-- **Node.js 22.12 or newer** (developed on Node 26). Vitest and Vite require at least this version, and the server scripts use Node's built-in `--env-file-if-exists` flag.
+- **Node.js 22.22.2 or later in 22, 24.15 or later in 24, or 26 and newer** (developed on Node 26). The client's test tools set this range; the server alone needs 22.12 or newer. The server scripts use Node's built-in `--env-file-if-exists` flag.
 - **npm** (ships with Node.js).
 - **Git**.
 - **PostgreSQL 18**, running locally on port 5432. Development used the EDB installer for macOS, which puts the tools in `/Library/PostgreSQL/18/bin/`; the commands below use that path. With another installation, use its PostgreSQL 18 `psql` instead.
