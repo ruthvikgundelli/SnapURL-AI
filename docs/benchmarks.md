@@ -113,7 +113,12 @@ With no cache, the redirect served about 9,100–9,900 requests per second at 50
 
 **T17 decision (2026-12-18): no cache.** Caching (requirement C1) is not implemented. The measured PostgreSQL-only path does not justify the extra complexity at this stage: a cache would add invalidation on link update, delete and expiry, plus another moving part, for latency that is already low. The decision can be revisited if a measurement on deployed infrastructure or with a much larger link table shows the lookup becoming the bottleneck.
 
-# Analytics benchmark (Milestone 4, A8 part 1, interim)
+# Analytics benchmark (Milestone 4, A8 part 1)
+
+> **A8 status: COMPLETE, accepted by the developer on 2026-12-25 with one exception.**
+> - Whole-account reports, 30 and 365 days: **passed** (206 and 456 ms, target under 1.5 s).
+> - Redirect safety under report load: **passed** (median p99 ratio 1.0, limit 2.0; 0 clicks dropped).
+> - Small-link report, 365 days: **not met** (72 ms, target under 50 ms). This is an accepted exception, not a passed target. The target is unchanged.
 
 Recorded 2026-12-22 on `snapurl_bench`. Part 1 covers report speed only. Part 2, the redirect check with and without reports, **passed on 2026-12-25** after earlier failed runs; see "Redirects under report load" below. The whole-account report was re-timed on 2026-12-25; see "Report speed retest" below.
 
@@ -408,4 +413,4 @@ Of the 150 reports, 142 finished while redirects were running (48, 48 and 46 per
 - A8 part 2 is **passed**, on run 4 only. Runs 1 and 2 remain failures, and run 3 and the diagnostic remain inconclusive.
 - The cause of run 2's slowdown was not proven by a controlled test, and the pair 3 slowdown in run 4 is unexplained.
 - The whole-account report has since been re-timed in part 1's conditions and meets its target; see "Report speed retest" above. The small-link 365-day target is still not met (accepted as a documented limitation).
-- Both parts of A8 have now been measured on the `f184665` server code. A8 isn't marked complete until the developer has reviewed it.
+- Both parts of A8 have been measured on the `f184665` server code. The developer accepted A8 as **complete** on 2026-12-25, with the small-link 365-day miss (72 ms against 50 ms) as an accepted exception, not a pass.
