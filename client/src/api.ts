@@ -79,7 +79,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     return null
   })
   if (res.ok && body !== null) return body as T
-  if (res.status === 401 && path !== LOGIN_PATH) onUnauthorized?.()
+  // A cancelled request's 401 is out of date and must not undo a newer login.
+  if (res.status === 401 && path !== LOGIN_PATH && !init.signal?.aborted) onUnauthorized?.()
   throw toApiError(res, body)
 }
 
