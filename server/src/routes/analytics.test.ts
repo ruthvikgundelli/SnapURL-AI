@@ -98,7 +98,12 @@ describe("concurrent report limit (fake Prisma)", () => {
     const findUser = vi.fn(async ({ where }: { where: { id: string } }) => ({
       id: where.id, email: "a@example.com", name: null, createdAt: new Date(), tokenVersion: 0,
     }));
-    const transaction = vi.fn().mockResolvedValue([0, [{ inRange: 0, allTime: 0 }], [], [], []]);
+    // A link report sends four statements, an account report three.
+    const transaction = vi.fn(async (statements: unknown[]): Promise<unknown[]> =>
+      statements.length === 4
+        ? [0, [{ inRange: 0, allTime: 0 }], [], []]
+        : [0, [{ clicks: 0 }], [{ kind: "inRange", value: null, clicks: 0 }]],
+    );
     const prisma = Object.assign(
       fakePrisma(
         vi.fn((sql: TemplateStringsArray) => {

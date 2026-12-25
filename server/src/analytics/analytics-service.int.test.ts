@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { getTestPrisma, resetDatabase } from "../../test/test-db.js";
 import { USER_AGENT_SAMPLES } from "../../test/user-agents.js";
-import type { Link, PrismaClient } from "../generated/prisma/client.js";
+import { Prisma, type Link, type PrismaClient } from "../generated/prisma/client.js";
 import type { AnalyticsQuery } from "./analytics-query.js";
 import {
   getAccountAnalytics,
@@ -531,6 +531,229 @@ describe("analytics service (real snapurl_test database)", () => {
     });
   });
 
+  // Expected numbers here are worked out by hand from the inserted clicks. Groups
+  // of 1, 2, 4, 8... clicks give every wrong combination its own total.
+  describe("account reports and exact period edges", () => {
+    const CHROME = USER_AGENT_SAMPLES[0].userAgent; // Desktop, Chrome
+    const doubling = (times: string[]): ClickSpec[] => times.flatMap((at, i) => repeat(2 ** i, { at }));
+
+    // Spreads the clicks over two links, so an account report has to combine them.
+    async function accountWithClicks(clicks: ClickSpec[]) {
+      const alice = await makeUser("alice");
+      const one = await makeLink(alice.id, "alice-one");
+      const two = await makeLink(alice.id, "alice-two");
+      await addClicks(one.id, clicks.filter((_, i) => i % 2 === 0));
+      await addClicks(two.id, clicks.filter((_, i) => i % 2 === 1));
+      return { alice, one, two };
+    }
+
+    it("both reports include a click exactly at the start, exclude one exactly at the end, and keep all in allTime", async () => {
+      const { alice, link } = await aliceWithLink();
+      // 7 days in Kolkata: 16 Dec 00:00 (15 Dec 18:30Z) up to 23 Dec 00:00 (22 Dec 18:30Z).
+      const outside = { referrer: "https://outside.example/", userAgent: null };
+      await addClicks(link.id, [
+        { at: "2026-12-15T18:29:59.999Z", ...outside }, // just before the start
+        ...repeat(2, { at: "2026-12-15T18:30:00.000Z", referrer: "https://first.example/", userAgent: CHROME }),
+        ...repeat(4, { at: "2026-12-22T18:29:59.999Z", referrer: "https://last.example/", userAgent: CHROME }),
+        ...repeat(8, { at: "2026-12-22T18:30:00.000Z", ...outside }), // exactly at the end
+        ...repeat(16, { at: "2026-12-24T10:00:00.000Z", ...outside }), // after the last day
+      ]);
+
+      const expected = {
+        range: { timeZone: "Asia/Kolkata", from: "2026-12-16", to: "2026-12-22", interval: "day" },
+        totals: { inRange: 2 + 4, allTime: 1 + 2 + 4 + 8 + 16 },
+        series: [
+          { date: "2026-12-16", clicks: 2 },
+          { date: "2026-12-17", clicks: 0 },
+          { date: "2026-12-18", clicks: 0 },
+          { date: "2026-12-19", clicks: 0 },
+          { date: "2026-12-20", clicks: 0 },
+          { date: "2026-12-21", clicks: 0 },
+          { date: "2026-12-22", clicks: 4 },
+        ],
+        referrers: [
+          { referrer: "https://last.example/", clicks: 4 },
+          { referrer: "https://first.example/", clicks: 2 },
+        ],
+        otherReferrerClicks: 0,
+        devices: [{ name: "Desktop", clicks: 6 }],
+        browsers: [{ name: "Chrome", clicks: 6 }],
+      };
+      const account = await getAccountAnalytics(prisma, alice.id, query("Asia/Kolkata", 7), NOW);
+      expect(account).toEqual({
+        ...expected,
+        topLinks: [{ id: link.id, code: "alice-link", originalUrl: "https://alice-link.example/", clicks: 6 }],
+      });
+      expect(await getLinkAnalytics(prisma, alice.id, link.id, query("Asia/Kolkata", 7), NOW)).toEqual({ ...expected, link });
+    });
+
+    it("both reports leave out a NULL referrer and NULL User-Agent that appear only outside the period", async () => {
+      const { alice, link } = await aliceWithLink();
+      await addClicks(link.id, [
+        ...repeat(5, { at: "2026-12-10T10:00:00Z" }), // before the 7 days
+        ...repeat(2, { at: "2026-12-20T10:00:00Z", referrer: "https://a.example/", userAgent: CHROME }),
+        ...repeat(3, { at: "2026-12-23T10:00:00Z" }), // after them
+      ]);
+
+      const expected = {
+        totals: { inRange: 2, allTime: 10 },
+        referrers: [{ referrer: "https://a.example/", clicks: 2 }],
+        otherReferrerClicks: 0,
+        devices: [{ name: "Desktop", clicks: 2 }],
+        browsers: [{ name: "Chrome", clicks: 2 }],
+      };
+      expect(await getAccountAnalytics(prisma, alice.id, query("UTC", 7), NOW)).toMatchObject(expected);
+      expect(await getLinkAnalytics(prisma, alice.id, link.id, query("UTC", 7), NOW)).toMatchObject(expected);
+    });
+
+    it("orders top links with equal clicks by short code, including which one takes tenth place", async () => {
+      const alice = await makeUser("alice");
+      // Tied links are created in reverse, so creation order cannot give the right answer.
+      const counts: [code: string, clicks: number][] = [
+        ["last-c", 2], ["last-b", 2], ["last-a", 2],
+        ["mid-3", 3], ["mid-4", 4], ["mid-5", 5], ["mid-6", 6], ["mid-7", 7], ["mid-8", 8], ["mid-9", 9],
+        ["top-b", 20], ["top-a", 20],
+      ];
+      for (const [code, clicks] of counts) {
+        const link = await makeLink(alice.id, code);
+        await addClicks(link.id, repeat(clicks, { at: "2026-12-21T10:00:00Z" }));
+      }
+
+      const report = await getAccountAnalytics(prisma, alice.id, query("UTC", 7), NOW);
+      expect(report.topLinks.map(({ code, clicks }) => [code, clicks])).toEqual([
+        ["top-a", 20], ["top-b", 20],
+        ["mid-9", 9], ["mid-8", 8], ["mid-7", 7], ["mid-6", 6], ["mid-5", 5], ["mid-4", 4], ["mid-3", 3],
+        ["last-a", 2],
+      ]);
+      // The two links left out still count: 40 + 42 + 6.
+      expect(report.totals).toEqual({ inRange: 88, allTime: 88 });
+    });
+
+    it("account weeks have the right edges when New York's clocks go forward inside the period", async () => {
+      // Thu 26 Feb to Wed 11 Mar 2026. Midnight is 05:00Z until 8 March, then 04:00Z.
+      const { alice } = await accountWithClicks(
+        doubling([
+          "2026-02-26T04:59:59.999Z", // 1: before the period
+          "2026-02-26T05:00:00.000Z", // 2: its first instant, week of Mon 23 Feb
+          "2026-03-02T04:59:59.999Z", // 4: the last instant of that week
+          "2026-03-02T05:00:00.000Z", // 8: week of Mon 2 Mar
+          "2026-03-09T03:59:59.999Z", // 16: the last instant of that 167-hour week
+          "2026-03-09T04:00:00.000Z", // 32: week of Mon 9 Mar
+          "2026-03-12T03:59:59.999Z", // 64: the period's last instant
+          "2026-03-12T04:00:00.000Z", // 128: exactly at the end, so outside
+        ]),
+      );
+
+      const now = new Date("2026-03-11T12:00:00Z");
+      const report = await getAccountAnalytics(prisma, alice.id, query("America/New_York", 14, "week"), now);
+      expect(report.range).toEqual({ timeZone: "America/New_York", from: "2026-02-26", to: "2026-03-11", interval: "week" });
+      expect(report.series).toEqual([
+        { date: "2026-02-23", clicks: 2 + 4 },
+        { date: "2026-03-02", clicks: 8 + 16 },
+        { date: "2026-03-09", clicks: 32 + 64 },
+      ]);
+      expect(report.totals).toEqual({ inRange: 126, allTime: 255 });
+    });
+
+    it("account months have the right edges when New York's clocks go back inside the period", async () => {
+      // 24 Oct to 2 Dec 2026. Midnight is 04:00Z up to 1 November, then 05:00Z.
+      const { alice } = await accountWithClicks(
+        doubling([
+          "2026-10-24T03:59:59.999Z", // 1: before the period
+          "2026-10-24T04:00:00.000Z", // 2: its first instant
+          "2026-11-01T03:59:59.999Z", // 4: the last instant of October
+          "2026-11-01T04:00:00.000Z", // 8: 1 November
+          "2026-12-01T04:59:59.999Z", // 16: the last instant of November
+          "2026-12-01T05:00:00.000Z", // 32: 1 December
+          "2026-12-03T04:59:59.999Z", // 64: the period's last instant
+          "2026-12-03T05:00:00.000Z", // 128: exactly at the end, so outside
+        ]),
+      );
+
+      const now = new Date("2026-12-02T12:00:00Z");
+      const report = await getAccountAnalytics(prisma, alice.id, query("America/New_York", 40, "month"), now);
+      expect(report.range).toEqual({ timeZone: "America/New_York", from: "2026-10-24", to: "2026-12-02", interval: "month" });
+      expect(report.series).toEqual([
+        { date: "2026-10-01", clicks: 2 + 4 },
+        { date: "2026-11-01", clicks: 8 + 16 },
+        { date: "2026-12-01", clicks: 32 + 64 },
+      ]);
+      expect(report.totals).toEqual({ inRange: 126, allTime: 255 });
+    });
+
+    // A one-day period puts both of its edges on the day the clocks change.
+    it.each([
+      { day: "23-hour", timeZone: "America/New_York", date: "2026-03-08", start: "2026-03-08T05:00:00Z", end: "2026-03-09T04:00:00Z" },
+      { day: "25-hour", timeZone: "America/New_York", date: "2026-11-01", start: "2026-11-01T04:00:00Z", end: "2026-11-02T05:00:00Z" },
+      { day: "no-midnight", timeZone: "America/Santiago", date: "2026-09-06", start: "2026-09-06T04:00:00Z", end: "2026-09-07T03:00:00Z" },
+    ])("an account period of one $day day ($timeZone, $date) has exact edges", async ({ timeZone, date, start, end }) => {
+      const justBefore = (at: string) => new Date(Date.parse(at) - 1).toISOString();
+      const { alice } = await accountWithClicks(doubling([justBefore(start), start, justBefore(end), end]));
+
+      const report = await getAccountAnalytics(prisma, alice.id, query(timeZone, 1), new Date(`${date}T16:00:00Z`));
+      expect(report.series).toEqual([{ date, clicks: 2 + 4 }]);
+      expect(report.totals).toEqual({ inRange: 6, allTime: 15 });
+    });
+
+    it("an account with more than 10 referrers and 1,000 User-Agents keeps each limit across its links", async () => {
+      // 1,010 clicks in the period: referrers null and site-1..site-12 in turn, 5 clicks
+      // with no User-Agent, then 1,005 different ones. Plus 3 clicks before the period.
+      const { alice, one, two } = await accountWithClicks([
+        ...Array.from({ length: 1010 }, (_, i) => ({
+          at: "2026-12-21T10:00:00Z",
+          referrer: i % 13 === 0 ? null : `https://site-${i % 13}.example`,
+          userAgent: i < 5 ? null : `${CHROME} Build/${i}`,
+        })),
+        ...repeat(3, { at: "2026-12-01T10:00:00Z", referrer: "https://old.example" }),
+      ]);
+
+      const report = await getAccountAnalytics(prisma, alice.id, query("UTC", 7), NOW);
+      expect(report.totals).toEqual({ inRange: 1010, allTime: 1013 });
+      // 1,010 = 13 × 77 + 9: null and site-1..site-8 have 78 clicks, site-9..site-12 have 77.
+      expect(report.referrers).toEqual([
+        { referrer: null, clicks: 78 },
+        ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ referrer: `https://site-${n}.example`, clicks: 78 })),
+        { referrer: "https://site-10.example", clicks: 77 },
+      ]);
+      expect(report.otherReferrerClicks).toBe(3 * 77);
+      // The NULL group ranks first, so 999 User-Agents fit; the other 6 and the 5 NULLs are Other.
+      expect(report.devices).toEqual([{ name: "Desktop", clicks: 999 }, { name: "Other", clicks: 11 }]);
+      expect(report.browsers).toEqual([{ name: "Chrome", clicks: 999 }, { name: "Other", clicks: 11 }]);
+      expect(report.topLinks.map(({ id, clicks }) => [id, clicks])).toEqual([[one.id, 505], [two.id, 505]]);
+    });
+
+    it("another user's clicks at the same instants never reach any part of an account report", async () => {
+      const alice = await makeUser("alice");
+      const bob = await makeUser("bob");
+      const aliceLink = await makeLink(alice.id, "alice-link");
+      const bobLink = await makeLink(bob.id, "bob-link");
+      // Same times, referrer and User-Agent for both, so only ownership separates them.
+      const clicks = (before: number, inside: number, after: number) => [
+        ...repeat(before, { at: "2026-12-10T10:00:00Z", referrer: "https://same.example/", userAgent: CHROME }),
+        ...repeat(inside, { at: "2026-12-21T10:00:00Z", referrer: "https://same.example/", userAgent: CHROME }),
+        ...repeat(after, { at: "2026-12-23T10:00:00Z", referrer: "https://same.example/", userAgent: CHROME }),
+      ];
+      await addClicks(aliceLink.id, clicks(1, 2, 4));
+      await addClicks(bobLink.id, clicks(8, 16, 32));
+
+      const expected = (link: Link, inRange: number, allTime: number) => ({
+        range: { timeZone: "UTC", from: "2026-12-21", to: "2026-12-22", interval: "day" },
+        totals: { inRange, allTime },
+        series: [
+          { date: "2026-12-21", clicks: inRange },
+          { date: "2026-12-22", clicks: 0 },
+        ],
+        referrers: [{ referrer: "https://same.example/", clicks: inRange }],
+        otherReferrerClicks: 0,
+        devices: [{ name: "Desktop", clicks: inRange }],
+        browsers: [{ name: "Chrome", clicks: inRange }],
+        topLinks: [{ id: link.id, code: link.shortCode, originalUrl: link.originalUrl, clicks: inRange }],
+      });
+      expect(await getAccountAnalytics(prisma, alice.id, query("UTC", 2), NOW)).toEqual(expected(aliceLink, 2, 7));
+      expect(await getAccountAnalytics(prisma, bob.id, query("UTC", 2), NOW)).toEqual(expected(bobLink, 16, 56));
+    });
+  });
+
   describe("consistency", () => {
     // Each report reads inside one RepeatableRead transaction, so all its numbers
     // come from the same snapshot. While new clicks keep arriving, a report built
@@ -558,6 +781,86 @@ describe("analytics service (real snapurl_test database)", () => {
       }
       const final = await getLinkAnalytics(prisma, alice.id, link.id, query("UTC", 7), NOW);
       expect(final?.totals).toEqual({ inRange: 550, allTime: 550 });
+    });
+  });
+
+  describe("click rows read per account report", () => {
+    // Runs the real service, but counts the click rows (table and index entries)
+    // PostgreSQL reads between the start and end of its transaction. The counter
+    // can still hold earlier work from the same connection, so only the difference
+    // counts. Sequential scans are off because on a tiny table the planner prefers
+    // them to the index that a large table uses.
+    async function rowsRead(run: (client: PrismaClient) => Promise<unknown>): Promise<number> {
+      let read = -1;
+      const counter = () => prisma.$queryRaw<{ rows: number }[]>`
+        SELECT sum(pg_stat_get_xact_tuples_returned(oid))::int AS rows FROM (
+          SELECT 'clicks'::regclass::oid AS oid
+          UNION ALL SELECT indexrelid FROM pg_index WHERE indrelid = 'clicks'::regclass) r`;
+      const transaction = async (statements: Prisma.PrismaPromise<unknown>[], options: object) => {
+        const results = await prisma.$transaction(
+          [prisma.$executeRaw`SET LOCAL enable_seqscan = off`, counter(), ...statements, counter()],
+          options,
+        );
+        const rows = (result: unknown) => (result as { rows: number }[])[0]!.rows;
+        read = rows(results.at(-1)) - rows(results[1]);
+        return results.slice(2, -1);
+      };
+      await run(
+        new Proxy(prisma, { get: (target, key) => (key === "$transaction" ? transaction : Reflect.get(target, key)) }),
+      );
+      return read;
+    }
+
+    // A8 part 2: the totals, series, breakdowns and top links each read every
+    // click in the period again. At 1 million clicks that made reports too slow
+    // for the rate they arrived at, so they piled up and redirects slowed down.
+    it.each([7, 365])("reads each of the account's clicks once for a %i-day report, however many sections it has", async (days) => {
+      const { alice, link } = await aliceWithLink();
+      const second = await makeLink(alice.id, "second1");
+      await addClicks(link.id, repeat(600, { at: "2026-12-20T10:00:00Z", referrer: "https://a.example/" }));
+      await addClicks(second.id, repeat(300, { at: "2026-12-21T10:00:00Z", userAgent: "curl/8" }));
+      await addClicks(link.id, repeat(100, { at: "2024-01-01T00:00:00Z" })); // before both periods
+
+      let report: AnalyticsReport | undefined;
+      const read = await rowsRead(async (client) => {
+        report = await getAccountAnalytics(client, alice.id, query("UTC", days), NOW);
+      });
+
+      expect(report?.totals).toEqual({ inRange: 900, allTime: 1000 });
+      // Planning can also read a few index entries, depending on what statistics
+      // the table has. One more read of the period would add 900.
+      expect(read).toBeGreaterThanOrEqual(1000);
+      expect(read).toBeLessThan(1100);
+    });
+
+    // With PostgreSQL's default 4 MB, counting many links and referrers at once
+    // sorted every click and spilled to disk, slower than separate queries.
+    it("counts an account with many links and referrers without temporary files", async () => {
+      const alice = await makeUser("alice");
+      await prisma.$executeRaw`INSERT INTO links (id, user_id, short_code, original_url, updated_at)
+        SELECT gen_random_uuid(), ${alice.id}::uuid, 'many-' || i, 'https://example.com/' || i, now() FROM generate_series(1, 500) i`;
+      await prisma.$executeRaw`INSERT INTO clicks (id, link_id, clicked_at, referrer, user_agent)
+        SELECT gen_random_uuid(), l.id, ${NOW}::timestamptz - (i % 360) * interval '1 day',
+          'https://site' || (i * 101 + l.n) % 20000 || '.example/', 'agent ' || i % 200
+        FROM (SELECT id, row_number() OVER () AS n FROM links) l, generate_series(1, 200) i`;
+      await prisma.$executeRaw`ANALYZE clicks`;
+
+      let tempBlocks = -1;
+      const transaction = async (statements: Prisma.PrismaPromise<unknown>[], options: object) => {
+        const results = await prisma.$transaction(statements, options);
+        const plan = results.at(-1) as { "QUERY PLAN": { Plan: { "Temp Written Blocks": number } }[] }[];
+        tempBlocks = plan[0]!["QUERY PLAN"][0]!.Plan["Temp Written Blocks"];
+        throw new Error("measured"); // a plan isn't report rows, so stop here
+      };
+      const explain = (strings: TemplateStringsArray, ...values: unknown[]) =>
+        strings.join("").includes("GROUPING SETS")
+          ? prisma.$queryRaw`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${Prisma.sql(strings, ...values)}`
+          : prisma.$queryRaw(strings, ...values);
+      const client = new Proxy(prisma, {
+        get: (target, key) => (key === "$transaction" ? transaction : key === "$queryRaw" ? explain : Reflect.get(target, key)),
+      });
+      await expect(getAccountAnalytics(client, alice.id, query("UTC", 365), NOW)).rejects.toThrow("measured");
+      expect(tempBlocks).toBe(0);
     });
   });
 
