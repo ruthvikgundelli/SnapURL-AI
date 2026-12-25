@@ -17,7 +17,6 @@ const LOGOUT_FAILED = "We couldn't log you out. Please try again."
 // What a server must never send, but might.
 const INTERNAL = 'PrismaClientKnownRequestError at /app/server/src/auth/service.ts:42'
 
-const healthy = () => Response.json({ status: 'ok' })
 const loggedIn = () => Response.json({ user })
 const loggedOut = () => Response.json({ error: 'Authentication required' }, { status: 401 })
 const noContent = () => new Response(null, { status: 204 })
@@ -29,10 +28,10 @@ const invalid = (path: string, message: string) => () =>
   Response.json({ error: 'Invalid request body', issues: [{ path, message }] }, { status: 400 })
 
 type Answer = () => Response | Promise<Response>
-type Answers = Partial<Record<'health' | 'me' | 'login' | 'register' | 'logout', Answer>>
+type Answers = Partial<Record<'analytics' | 'me' | 'login' | 'register' | 'logout', Answer>>
 
 const addresses: Record<string, keyof Answers> = {
-  '/api/health': 'health',
+  '/api/analytics': 'analytics',
   '/api/auth/me': 'me',
   '/api/auth/login': 'login',
   '/api/auth/register': 'register',
@@ -47,7 +46,7 @@ function stubApi(answers: Answers) {
       new Promise<Response>((resolve, reject) => {
         const signal = init?.signal
         signal?.addEventListener('abort', () => reject(signal.reason))
-        Promise.resolve(answers[addresses[url]]!()).then(resolve, reject)
+        Promise.resolve(answers[addresses[url.split('?')[0]]]!()).then(resolve, reject)
       }),
   )
   vi.stubGlobal('fetch', fetchMock)
@@ -100,6 +99,7 @@ const renderPages = (path: string, extra?: ReactNode) =>
           <Route path="/register" element={<RegisterPage />} />
           <Route element={<RequireSession />}>
             <Route path="/links" element={<h1>Private page</h1>} />
+            <Route path="/dashboard" element={<h1>Dashboard page</h1>} />
           </Route>
         </Route>
       </Routes>
@@ -137,29 +137,29 @@ const forms = [
 ] as const
 
 describe.each(forms)('$name form', ({ name, path, url, sending }) => {
-  it('sends the email and password once, then shows the home page logged in', async () => {
-    const { requestsTo } = stubApi({ health: healthy, me: loggedOut, [name]: loggedIn })
+  it('sends the email and password once, then shows the dashboard logged in', async () => {
+    const { requestsTo } = stubApi({ analytics: noAnswer, me: loggedOut, [name]: loggedIn })
     renderApp(path)
     await submit()
 
     expect(await findLogout()).toBeTruthy()
-    expect(address()).toBe('/')
+    expect(address()).toBe('/dashboard')
     expect(requestsTo(url)).toHaveLength(1)
     const init = requestsTo(url)[0][1]
     expect(init?.method).toBe('POST')
     expect(JSON.parse(String(init?.body))).toEqual(credentials)
   })
 
-  it('goes straight to the home page when already logged in, without showing the form', async () => {
+  it('goes straight to the dashboard when already logged in, without showing the form', async () => {
     const me = deferred()
-    stubApi({ health: healthy, me: me.answer })
+    stubApi({ analytics: noAnswer, me: me.answer })
     renderApp(path)
 
     expect(screen.getByText('Checking your session…')).toBeTruthy()
     expect(screen.queryByLabelText('Email')).toBeNull()
     await me.send(loggedIn())
     expect(await findLogout()).toBeTruthy()
-    expect(address()).toBe('/')
+    expect(address()).toBe('/dashboard')
     expect(screen.queryByLabelText('Email')).toBeNull()
   })
 
@@ -375,7 +375,7 @@ describe('a login and an older session check', () => {
 describe('header', () => {
   const linkNames = () => header().getAllByRole('link').map((link) => link.textContent)
 
-  it('shows only the home link while checking, then My Links and the logout button', async () => {
+  it('shows only the home link while checking, then the page links and the logout button', async () => {
     const me = deferred()
     stubApi({ me: me.answer })
     renderPages('/')
@@ -384,7 +384,8 @@ describe('header', () => {
     expect(isLoggedIn()).toBe(false)
     await me.send(loggedIn())
     expect(await findLogout()).toBeTruthy()
-    expect(linkNames()).toEqual(['SnapURL-AI', 'My Links'])
+    expect(linkNames()).toEqual(['SnapURL-AI', 'Dashboard', 'My Links'])
+    expect(header().getByRole('link', { name: 'Dashboard' }).getAttribute('href')).toBe('/dashboard')
     expect(header().getByRole('link', { name: 'My Links' }).getAttribute('href')).toBe('/links')
   })
 

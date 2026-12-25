@@ -59,7 +59,7 @@ export function AuthForm(props: Props) {
   }
   // Covers both a login that just succeeded and a visitor who was already logged in.
   // `from` comes from router state, never the URL, so a crafted link can't choose it.
-  if (session.status === 'logged-in') return <Navigate to={location.state?.from ?? '/'} replace />
+  if (session.status === 'logged-in') return <Navigate to={location.state?.from ?? '/dashboard'} replace />
 
   return (
     <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-6 py-10">

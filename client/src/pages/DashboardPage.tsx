@@ -1,0 +1,28 @@
+import { AnalyticsReport } from '../analytics/AnalyticsReport.tsx'
+import { BreakdownList } from '../analytics/BreakdownList.tsx'
+import { getAccountAnalytics, type AccountReport } from '../api.ts'
+
+function TopLinks({ report }: { report: AccountReport }) {
+  const rows = report.topLinks.map(({ id, code, originalUrl, clicks }) => ({
+    key: id,
+    clicks,
+    label: (
+      <>
+        <p className="font-medium text-slate-900">{code}</p>
+        <a href={originalUrl} target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-900">
+          {originalUrl}
+        </a>
+      </>
+    ),
+  }))
+  return <BreakdownList title="Top links" rows={rows} total={report.totals.inRange} />
+}
+
+export function DashboardPage() {
+  return (
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-10">
+      <h1 className="text-3xl font-bold tracking-tight text-slate-900">Dashboard</h1>
+      <AnalyticsReport load={getAccountAnalytics}>{(report) => <TopLinks report={report} />}</AnalyticsReport>
+    </div>
+  )
+}

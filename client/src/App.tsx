@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Route, Routes } from 'react-router'
 import { Layout } from './Layout.tsx'
 import { RequireSession } from './auth/RequireSession.tsx'
@@ -7,6 +8,28 @@ import { LoginPage } from './pages/LoginPage.tsx'
 import { NotFoundPage } from './pages/NotFoundPage.tsx'
 import { RegisterPage } from './pages/RegisterPage.tsx'
 
+function PageLoadError() {
+  return (
+    <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+      <h1 className="text-3xl font-bold tracking-tight text-slate-900">This page didn't load</h1>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
+      >
+        Reload page
+      </button>
+    </div>
+  )
+}
+
+// lazy() passes a rejected import to an Error Boundary, so a failed download becomes a page instead.
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage.tsx')
+    .then((page) => ({ default: page.DashboardPage }))
+    .catch(() => ({ default: PageLoadError })),
+)
+
 function App() {
   return (
     <Routes>
@@ -15,6 +38,14 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route element={<RequireSession />}>
+          <Route
+            path="/dashboard"
+            element={
+              <Suspense fallback={<p role="status" className="p-6 text-center text-slate-600">Loading…</p>}>
+                <DashboardPage />
+              </Suspense>
+            }
+          />
           <Route path="/links" element={<LinksPage />} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
