@@ -323,6 +323,24 @@ describe('lists', () => {
     expect(link.getAttribute('rel')).toBe('noopener noreferrer')
   })
 
+  it("links each top link's code to its own analytics in the same tab", async () => {
+    const topLinks = [
+      { id: 'x/y?z', code: 'second', originalUrl: 'https://b.example/page', clicks: 100 },
+      { id: 'a', code: 'first', originalUrl: 'https://a.example/', clicks: 900 },
+    ]
+    const { answers } = stubApi({ analytics: report({ totals, topLinks }) })
+    renderDashboard()
+
+    const first = await screen.findByRole('link', { name: 'first' })
+    expect(first.getAttribute('href')).toBe('/links/a/analytics')
+    expect(first.getAttribute('target')).toBeNull()
+    expect(screen.getByRole('link', { name: 'second' }).getAttribute('href')).toBe('/links/x%2Fy%3Fz/analytics')
+    answers.analytics = noAnswer
+    fireEvent.click(first)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Link analytics' })).toBeTruthy()
+    expect(window.location.pathname).toBe('/links/a/analytics')
+  })
+
   it('shows no lists when this period is empty', async () => {
     stubApi({ analytics: report({ totals: { inRange: 0, allTime: 7 } }) })
     renderDashboard()

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link as RouterLink } from 'react-router'
 import { ApiError, listLinks, type Link } from '../api.ts'
 import { errorStyle, userMessage } from '../form-errors.ts'
 import { CopyButton } from '../links/CopyButton.tsx'
@@ -84,6 +85,13 @@ function LinkRow({ link }: { link: Link }) {
       <a href={link.originalUrl} {...external} className="text-sm break-all text-slate-700 underline hover:text-slate-900">
         {link.originalUrl}
       </a>
+      <RouterLink
+        to={`/links/${encodeURIComponent(link.id)}/analytics`}
+        aria-label={`Analytics for ${link.shortUrl}`}
+        className="self-start text-sm text-slate-700 underline hover:text-slate-900"
+      >
+        Analytics
+      </RouterLink>
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-600">
         <span>
           Created{' '}

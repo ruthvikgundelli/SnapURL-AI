@@ -24,11 +24,15 @@ function PageLoadError() {
 }
 
 // lazy() passes a rejected import to an Error Boundary, so a failed download becomes a page instead.
+const showLoadError = () => ({ default: PageLoadError })
 const DashboardPage = lazy(() =>
-  import('./pages/DashboardPage.tsx')
-    .then((page) => ({ default: page.DashboardPage }))
-    .catch(() => ({ default: PageLoadError })),
+  import('./pages/DashboardPage.tsx').then((page) => ({ default: page.DashboardPage })).catch(showLoadError),
 )
+const LinkAnalyticsPage = lazy(() =>
+  import('./pages/LinkAnalyticsPage.tsx').then((page) => ({ default: page.LinkAnalyticsPage })).catch(showLoadError),
+)
+
+const loading = <p role="status" className="p-6 text-center text-slate-600">Loading…</p>
 
 function App() {
   return (
@@ -38,15 +42,9 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route element={<RequireSession />}>
-          <Route
-            path="/dashboard"
-            element={
-              <Suspense fallback={<p role="status" className="p-6 text-center text-slate-600">Loading…</p>}>
-                <DashboardPage />
-              </Suspense>
-            }
-          />
+          <Route path="/dashboard" element={<Suspense fallback={loading}><DashboardPage /></Suspense>} />
           <Route path="/links" element={<LinksPage />} />
+          <Route path="/links/:id/analytics" element={<Suspense fallback={loading}><LinkAnalyticsPage /></Suspense>} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />
       </Route>

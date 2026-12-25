@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import { AnalyticsReport } from '../analytics/AnalyticsReport.tsx'
 import { BreakdownList } from '../analytics/BreakdownList.tsx'
 import { getAccountAnalytics, type AccountReport } from '../api.ts'
@@ -8,7 +9,9 @@ function TopLinks({ report }: { report: AccountReport }) {
     clicks,
     label: (
       <>
-        <p className="font-medium text-slate-900">{code}</p>
+        <p className="font-medium text-slate-900">
+          <Link to={`/links/${encodeURIComponent(id)}/analytics`} className="underline">{code}</Link>
+        </p>
         <a href={originalUrl} target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-900">
           {originalUrl}
         </a>

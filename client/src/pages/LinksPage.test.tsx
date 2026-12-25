@@ -272,12 +272,27 @@ describe('rows', () => {
     expect(time.getAttribute('datetime')).toBe('2026-12-20T12:00:00.000Z')
   })
 
-  it('opens both links in a new tab without passing this page on', async () => {
+  it('opens both addresses in a new tab without passing this page on', async () => {
     const row = await renderRow()
 
-    const links = row.getAllByRole('link')
+    const links = row.getAllByRole('link', { name: /^http/ })
     expect(links).toHaveLength(2)
     for (const link of links) expect(link).toMatchObject({ target: '_blank', rel: 'noopener noreferrer' })
+  })
+
+  it("links to each link's own analytics in the same tab", async () => {
+    const { answers } = stubApi({ list: page([makeLink('a'), makeLink('b', { id: 'x/y?z' })]) })
+    renderLinks()
+
+    const first = await screen.findByRole('link', { name: 'Analytics for http://localhost:5050/a' })
+    const second = screen.getByRole('link', { name: 'Analytics for http://localhost:5050/b' })
+    expect(first.getAttribute('href')).toBe('/links/id-a/analytics')
+    expect(second.getAttribute('href')).toBe('/links/x%2Fy%3Fz/analytics')
+    expect(first.getAttribute('target')).toBeNull()
+    answers.list = noAnswer // the stub also uses this for the analytics request
+    fireEvent.click(first)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Link analytics' })).toBeTruthy()
+    expect(window.location.pathname).toBe('/links/id-a/analytics')
   })
 
   it.each([
