@@ -2,7 +2,7 @@
 
 SnapURL-AI is a full-stack URL shortening and link intelligence platform. The goal is a production-quality application where users can create short links, see how those links are used, and get AI-generated insight into the pages they point to.
 
-> **Status:** in development. Milestones 0–3 are complete: project foundation, database, authentication, and links with redirects and click recording. Milestone 4 (Analytics) is next and not started; Milestones 5–7 (AI link analysis, public link profiles, deployment) are planned. See [Implementation status](#implementation-status) for what works now and what is planned.
+> **Status:** in development. Milestones 0–3 are complete: project foundation, database, authentication, and links with redirects and click recording. Milestone 4 (Analytics) is in progress: the analytics API works, and its frontend is not started; Milestones 5–7 (AI link analysis, public link profiles, deployment) are planned. See [Implementation status](#implementation-status) for what works now and what is planned.
 
 ## Technology stack
 
@@ -13,8 +13,8 @@ SnapURL-AI is a full-stack URL shortening and link intelligence platform. The go
 | Testing | Vitest, Supertest | In use (backend) |
 | Linting | Oxlint | In use (frontend) |
 | Database | PostgreSQL 18 with Prisma 7 (`@prisma/adapter-pg`) | In use |
-| Validation | Zod | In use (environment variables) |
-| Authentication | JWT in httpOnly cookies | Planned |
+| Validation | Zod | In use (environment variables and API requests) |
+| Authentication | JWT in httpOnly cookies | In use |
 | AI | Google Gemini API (server-side only) | Planned |
 | Charts | Recharts | Planned |
 | Deployment | Vercel (client) and Railway (server), to be confirmed | Planned |
@@ -36,15 +36,16 @@ SnapURL-AI/
 │   ├── src/
 │   │   ├── app.ts          Builds the Express app (mounts /api once, 404 and error handling)
 │   │   ├── index.ts        Validates the environment, starts the server, shuts down cleanly
+│   │   ├── analytics/      Report queries, query validation, device and browser classifier
 │   │   ├── auth/           Passwords, session tokens and cookies, request schemas, auth service, requireAuth
 │   │   ├── clicks/         Click events and the bounded in-memory click buffer
 │   │   ├── config/         Zod environment validation and env-file selection for Prisma
 │   │   ├── db/             Prisma client factory
 │   │   ├── errors/         Safe error labels for logs (describeError)
-│   │   ├── lib/            UUIDv7 generator
+│   │   ├── lib/            UUIDv7 generator, concurrency limit
 │   │   ├── lifecycle/      Bounded graceful shutdown
 │   │   ├── links/          Short codes and aliases, link request schemas, link service, list cursors
-│   │   ├── routes/         API router (CSRF guard, health, /api/auth, /api/links), redirect, reserved paths, route registry
+│   │   ├── routes/         API router (CSRF guard, health, /api/auth, /api/links, /api/analytics), redirect, reserved paths, route registry
 │   │   ├── security/       CSRF (Origin) guard and rate limiter
 │   │   └── generated/      Generated Prisma client (not committed; rebuilt on npm install)
 │   ├── test/               Test-database safety helpers and integration test setup
@@ -53,7 +54,6 @@ SnapURL-AI/
 │   ├── vitest.integration.config.ts  Integration test configuration (snapurl_test only)
 │   └── .env.example        Server environment variable template
 ├── docs/                   Milestone requirements and the click analytics policy
-├── CLAUDE.md               Project rules and engineering guidelines
 └── .env.example            Full list of environment variables planned for the project
 ```
 
@@ -299,6 +299,53 @@ curl -i -b /tmp/snapurl-session.jar -H 'Origin: http://localhost:5173' -H 'Conte
 curl -i -A 'Mozilla/5.0' http://localhost:5050/my-demo
 ```
 
+## Analytics
+
+Logged-in users can read click reports for one link or for their whole account. Both endpoints need the session cookie. They are `GET` requests, so no `Origin` header is needed.
+
+| Endpoint | Report | Extra field |
+|---|---|---|
+| `GET /api/analytics` | All of your links | `topLinks`: up to 10 `{ "id", "code", "originalUrl", "clicks" }`, most clicks in the period first |
+| `GET /api/analytics/links/:id` | One link | `link`: the link, as in [Links and redirects](#links-and-redirects) |
+
+| Parameter | Values | Default |
+|---|---|---|
+| `timeZone` | `UTC`, or an IANA name such as `Asia/Kolkata`. Abbreviations (`IST`) and offsets (`+05:30`) are refused | required |
+| `days` | a whole number from 1 to 365 | `30` |
+| `interval` | `day`, `week` (starting Monday) or `month` | `day` |
+
+Both return `200` with these fields:
+
+- **`range`:** `{ "timeZone", "from", "to", "interval" }`. The period is the last `days` calendar days in `timeZone`, including today.
+- **`totals`:** `{ "inRange", "allTime" }`.
+- **`series`:** `[{ "date", "clicks" }]`, including periods with 0 clicks. `date` is the first day of the week or month, so the first one can be earlier than `from`. The first and last entries can cover only part of a week or month.
+- **`referrers`:** the top 10 `[{ "referrer", "clicks" }]`. `null` means direct or unknown. **`otherReferrerClicks`** counts the rest.
+- **`devices`** and **`browsers`:** `[{ "name", "clicks" }]`, estimated from the `User-Agent`.
+
+Referrers (with `otherReferrerClicks`), devices and browsers each add up to `totals.inRange`. What the numbers mean, and their limits, is in [docs/analytics-policy.md](docs/analytics-policy.md#what-reports-show).
+
+| Status | When |
+|---|---|
+| `400` `"Invalid query parameters"` | A parameter is missing, invalid or repeated; `issues` says which |
+| `401` `"Authentication required"` | No valid session |
+| `404` `"Link not found"` | The id is malformed, the link doesn't exist, or it belongs to someone else |
+| `429` | More than 60 report requests per user per minute, over both endpoints; see `Retry-After` |
+| `503` `"Server is busy, please try again"` | 2 reports are running and 20 are waiting, across all users; `Retry-After: 5` |
+
+Responses are sent with `Cache-Control: no-store`. A click appears in reports once the buffer has written it, shortly after the redirect.
+
+**Trying it with curl** (logged in, after visiting the `my-demo` link from [Click recording](#click-recording)):
+
+```bash
+curl -i -b /tmp/snapurl-session.jar 'http://localhost:5050/api/analytics?timeZone=Asia/Kolkata&days=7'
+```
+
+For one link, replace `<link-id>` with the `id` returned when you created it:
+
+```bash
+curl -i -b /tmp/snapurl-session.jar 'http://localhost:5050/api/analytics/links/<link-id>?timeZone=Asia/Kolkata&days=7&interval=week'
+```
+
 ## Available scripts
 
 **`server/`**
@@ -316,6 +363,9 @@ curl -i -A 'Mozilla/5.0' http://localhost:5050/my-demo
 | `npm run db:migrate` | Create and apply migrations on the development database (`.env`) |
 | `npm run db:migrate:test` | Apply existing migrations to the test database (`.env.test`) |
 | `npm run db:studio` | Open Prisma Studio, a visual browser for the development database |
+| `npm run seed:analytics` | Add a sample account with 8 links and about 5,000 clicks to the development database; needs `DEMO_PASSWORD` in `.env` |
+| `npm run bench:analytics:seed` | Add the same sample account with 1,000,000 clicks to `snapurl_bench` (`.env.bench`) |
+| `npm run bench:analytics -- <time\|load>` | Measure report speed against a server running on `snapurl_bench`; see [docs/benchmarks.md](docs/benchmarks.md) |
 
 **Integration test safety.** Integration tests empty the `users`, `links` and `clicks` tables before every test, so they only ever run against `snapurl_test`:
 
@@ -392,11 +442,19 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - Click filtering: prefetch requests, a missing or empty `User-Agent`, and recognized bots (including plain curl) are redirected but not counted.
 - A PostgreSQL-only redirect benchmark, with results in [docs/benchmarks.md](docs/benchmarks.md). Based on it, no redirect cache was added.
 
+### Implemented (Milestone 4A: analytics API)
+
+- Click reports for one link or the whole account, described in [Analytics](#analytics): totals, clicks over time in the viewer's time zone, referrers, devices, browsers and top links.
+- A small built-in device and browser classifier. Raw `User-Agent` values are never returned.
+- Reports read the `clicks` table directly, with no cache or totals table. At most 2 run at once.
+- A covering index on `clicks`, a larger click buffer and faster batch inserts.
+- Performance results in [docs/benchmarks.md](docs/benchmarks.md). One target was missed and accepted as an exception: a small link over 365 days took a median of 72 ms, against a target of under 50 ms.
+
 ### Planned milestones
 
 None of the following features exist yet.
 
-4. **Analytics (next):** click statistics and charts with Recharts.
+4. **Analytics frontend (Milestone 4B, next):** pages and charts with Recharts.
 5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
 6. **Public link profiles.**
 7. **Deployment:** Vercel and Railway (subject to verification).

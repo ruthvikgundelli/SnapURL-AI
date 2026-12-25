@@ -9,7 +9,7 @@ Last updated: 2026-12-25 · Branch: `feature/analytics` (local, not pushed), fro
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
-| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **In progress:** plan approved 2026-12-22 (`docs/MILESTONE-4-PLAN.md`); prerequisite P0 done (`2db3ccf`); A8 complete 2026-12-25 with one accepted exception (small-link 365-day target missed) |
+| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **In progress:** plan approved 2026-12-22 (`docs/MILESTONE-4-PLAN.md`); M4A tasks P0 and A1–A9 done, with one accepted A8 exception (small-link 365-day target missed); M4B not started |
 | 5–7 | AI, profiles, deployment | Planned |
 
 ## Milestone 1 verification
@@ -428,13 +428,25 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
   - Verified with the P0 changes: typecheck ✅, build ✅, unit 511/511 ✅, integration 110/110 ✅ (`snapurl_test` only), `git diff --check` clean.
   - P0 commit: made by Claude after the developer's explicit approval; parent `3916f13`, exactly the 3 approved files (20 insertions, 3 deletions). Not pushed.
 - **A1** save the plan and correct this file: done, `f365362`. Documentation only, so no tests were run.
-- **A2–A7** are committed on `feature/analytics`, not pushed; see `git log`.
+- **A2–A7** are done on `feature/analytics`, not pushed:
+  - A2 `c2aa97d` device and browser classifier; A3 `0f31cb4` query validation; A4 `d55b8cb` report service; A5 `117573e` link endpoint; A6 `9624499` account endpoint; A7 `45f8b1b` sample data script (run on `snapurl_bench`; no run on `snapurl_dev` is recorded)
+- **Changes made during A8**, each approved separately. The plan expected no migration, and no redirect or buffer change after P0:
+  - `bf75fda` covering index (migration `20261222080538_clicks_covering_index`), and stored referrers limited to 1,024 characters
+  - `7f5e605` buffered clicks no longer keep full request headers in memory
+  - `a3c0abf` click buffer default raised to 20,000
+  - `4909ffc` click batches inserted with `unnest`
+  - `960a867` at most 2 reports run at once and 20 wait; beyond that, `503`
+  - `f184665` account reports read each click once, in one merged query with 16 MB of `work_mem`, instead of A4's separate queries
+  - `server/src/routes/redirect.ts` is unchanged since P0 (`2db3ccf`), but the click recording code it calls changed as listed above
+- **M4A tests** (2026-12-25, at `70e4c332af7b5bbe84ddd452b4fa3730278aa3ff`): typecheck ✅, build ✅, unit 613/613 ✅, integration 226/226 ✅ (`snapurl_test` only).
 - **A8** performance check: **complete**, accepted by the developer on 2026-12-25 **with one exception**: the small-link 365-day target was missed, not passed. Full results: `docs/benchmarks.md`.
   - Part 1 (report speed): both whole-account targets **passed** (1M-click account, under 1.5 s). Re-timed once on 2026-12-25 with the `f184665` server code: medians 206 ms (30 days) and 456 ms (365 days), 0 failures, no rows written.
   - **Accepted exception:** the small-link 365-day target is **not met**: median 72 ms in the retest, against a target of under 50 ms. The developer accepted this as a known limitation. It is not a pass, and the target is unchanged.
   - Part 2 (redirects under report load): **passed** on 2026-12-25 at `f184665`. Median p99 ratio 1.0 (limit 2.0), 3,221,736 clicks recorded and written, 0 dropped. Baseline p99 spread was exactly at the 25% limit, and pair 3 was slower (p99 ratio 1.6) for an unexplained reason. Two earlier runs failed and one was inconclusive.
   - Evidence: `evidence/a8-part1-pass-2026-12-25/` and `evidence/a8-part2-pass-2026-12-25/`.
-- **A9** (M4A documentation) is next. It hasn't started and needs the developer's approval.
+- **A9** (M4A documentation): done; see `git log` for its commit. Changed `README.md`, `docs/analytics-policy.md` and this file.
+  - Both README curl examples were run on 2026-12-25 against `snapurl_dev`, with one new account, link and click: each returned `200` with `inRange` 1.
+- Next: M4A acceptance is the developer's decision. M4B has not started and needs approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -466,6 +478,8 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
 - `snapurl_dev` also has the T13 live-check account `t13-live-check@example.com` with 31 links (code `pwksze1` with 22 clicks, plus 30 links from the rate-limit check; alias `t13-live` was deleted in the check); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T14 live-check account `t14-live-check@example.com` with 1 link (alias `t14-live`, expiring 2026-12-17T04:44:03.013Z) and its 2 clicks; the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the T15 live-check account `t15-live-check@example.com` with 1 link (alias `t15-live`) and its 1 click (the browser-UA GET; the plain curl GET was not counted); the password was not kept; keep it for now (not to be deleted without approval)
+- `snapurl_dev` also has the A6 live-check account `a6-live-check-1797919584@example.com`; keep it for now (not to be deleted without approval)
+- `snapurl_dev` also has the A9 live-check account `a9-live-check-1798191473@example.com` with 1 link (alias `a9-demo-1798191473`) and its 1 click; the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_bench` (T16 and A8) held 14,637,375 click rows after A8 part 2 (1,232,503 after T16), kept so the benchmarks can be repeated; dropping it (`dropdb snapurl_bench`, permanent) is the developer's decision
 
 ## Local setup facts
