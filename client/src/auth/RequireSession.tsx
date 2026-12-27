@@ -1,5 +1,5 @@
 import { Navigate, Outlet, useLocation } from 'react-router'
-import { PageHeading } from '../PageHeading.tsx'
+import { ErrorHeading } from '../PageHeading.tsx'
 import { useSession } from './session-context.ts'
 
 // Decides what to show, not what is allowed: the server checks every request itself.
@@ -21,9 +21,7 @@ export function RequireSession() {
       return (
         <div className="flex flex-col items-center gap-4 p-6 text-center">
           <title>Couldn't check your session | SnapURL-AI</title>
-          <div role="alert">
-            <PageHeading className="text-slate-700">We couldn't check whether you're logged in.</PageHeading>
-          </div>
+          <ErrorHeading className="text-slate-700">We couldn't check whether you're logged in.</ErrorHeading>
           <button
             type="button"
             onClick={retry}

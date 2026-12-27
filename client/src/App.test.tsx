@@ -531,6 +531,44 @@ describe('focus after navigation', () => {
     await expectFocusOn(title)
   })
 
+  describe('when the session check fails', () => {
+    const message = "We couldn't check whether you're logged in."
+    // Focusing the heading reads it out, so an alert as well would say it twice.
+    const expectOnlyFocus = async () => {
+      await expectFocusOn(message)
+      await settle()
+      expect(screen.queryByRole('alert')).toBeNull()
+    }
+
+    it('announces the first failure with a lasting alert, without moving focus', async () => {
+      open('/links', serverError)
+      const alert = await screen.findByRole('alert')
+      await settle()
+      expect(screen.getByRole('alert')).toBe(alert)
+      expect(within(alert).getByRole('heading', { level: 1, name: message })).toBeTruthy()
+      expect(document.activeElement).toBe(document.body)
+    })
+
+    it('announces every repeated failure only by moving focus', async () => {
+      open('/links', serverError)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const failed = await findTitle(message)
+        activate(screen.getByRole('button', { name: 'Retry' }))
+        await waitFor(() => expect(failed.isConnected).toBe(false))
+        await expectOnlyFocus()
+      }
+    })
+
+    it('announces it only by moving focus after Back', async () => {
+      open('/links', serverError)
+      await findTitle(message)
+      activate(inHeader().getByRole('link', { name: 'Log in' }))
+      await expectFocusOn('Log in')
+      await goInHistory(-1)
+      await expectOnlyFocus()
+    })
+  })
+
   it('stays on a link to the current page', async () => {
     open('/links')
     await findRowLink()
