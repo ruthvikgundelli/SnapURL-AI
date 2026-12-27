@@ -466,3 +466,90 @@ describe('logout', () => {
     expect(requestsTo('/api/auth/logout')).toHaveLength(1)
   })
 })
+
+describe('focus after navigation', () => {
+  const expectFocusOn = async (name: string) => {
+    const title = await screen.findByRole('heading', { level: 1, name })
+    expect(document.activeElement).toBe(title)
+  }
+  // A real click focuses the control first; fireEvent.click doesn't.
+  function activate(control: HTMLElement) {
+    act(() => control.focus())
+    expect(document.activeElement).toBe(control)
+    fireEvent.click(control)
+  }
+  const goInHistory = (step: number) =>
+    act(async () => {
+      const moved = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+      window.history.go(step)
+      await moved
+    })
+
+  // Both pages use the same form, so React must not treat them as one page.
+  describe.each([
+    { from: '/login', headerLink: 'Register', formLink: 'Create an account', first: 'Log in', second: 'Create an account' },
+    { from: '/register', headerLink: 'Log in', formLink: 'Log in', first: 'Create an account', second: 'Log in' },
+  ])('from $from to "$second"', ({ from, headerLink, formLink, first, second }) => {
+    async function open() {
+      stubApi({ me: loggedOut })
+      renderApp(from)
+      await screen.findByLabelText('Email')
+      expect(document.activeElement).toBe(document.body)
+    }
+
+    it('moves to the heading after the header link', async () => {
+      await open()
+      activate(header().getByRole('link', { name: headerLink }))
+      await expectFocusOn(second)
+    })
+
+    it('moves to the heading after the link under the form', async () => {
+      await open()
+      activate(main().getByRole('link', { name: formLink }))
+      await expectFocusOn(second)
+    })
+
+    it('moves to the heading after Back and after Forward', async () => {
+      await open()
+      activate(main().getByRole('link', { name: formLink }))
+      await screen.findByRole('heading', { level: 1, name: second })
+      act(() => email().focus())
+      await goInHistory(-1)
+      await expectFocusOn(first)
+      act(() => email().focus())
+      await goInHistory(1)
+      await expectFocusOn(second)
+    })
+  })
+
+  it.each([
+    { name: 'login', path: '/login', title: 'Dashboard' },
+    { name: 'registration', path: '/register', title: 'Dashboard' },
+    { name: 'login on the way to My Links', path: '/links', title: 'My Links' },
+  ])('moves to the heading after $name', async ({ path, title }) => {
+    stubApi({ analytics: noAnswer, me: loggedOut, login: loggedIn, register: loggedIn })
+    renderApp(path)
+    await screen.findByLabelText('Email')
+    act(() => password().focus())
+    await submit()
+    await expectFocusOn(title)
+  })
+
+  it('moves to the home heading after logout', async () => {
+    stubApi({ me: loggedIn, logout: noContent })
+    renderApp('/links')
+    activate(await findLogout())
+    await expectFocusOn('SnapURL-AI')
+  })
+
+  it('leaves the password focused after a failed login that followed a page change', async () => {
+    stubApi({ me: loggedOut, login: failure(401, 'Invalid email or password') })
+    renderApp('/register')
+    activate(await header().findByRole('link', { name: 'Log in' }))
+    await expectFocusOn('Log in')
+    await submit()
+    await screen.findByRole('alert')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) }) // shows a late focus change
+    expect(document.activeElement).toBe(password())
+  })
+})

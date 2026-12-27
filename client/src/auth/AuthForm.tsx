@@ -4,6 +4,7 @@ import type { Credentials, User } from '../api.ts'
 import { Field } from '../Field.tsx'
 import { errorStyle, issueFor, userMessage } from '../form-errors.ts'
 import { useSession } from './session-context.ts'
+import { PageHeading } from '../PageHeading.tsx'
 
 type FormError = { email?: string; password?: string; general?: string }
 
@@ -67,7 +68,7 @@ export function AuthForm(props: Props) {
   return (
     <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-6 py-10">
       {pageTitle}
-      <h1 className="text-3xl font-bold tracking-tight text-slate-900">{props.title}</h1>
+      <PageHeading>{props.title}</PageHeading>
       <form onSubmit={submit} className="flex flex-col gap-4">
         {error?.general && <p role="alert" className={errorStyle}>{error.general}</p>}
         <Field

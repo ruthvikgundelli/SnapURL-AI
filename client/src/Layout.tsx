@@ -2,6 +2,7 @@ import { startTransition, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 import { ApiError, logout } from './api.ts'
 import { useSession, type Session } from './auth/session-context.ts'
+import { PageHeadings } from './PageHeading.tsx'
 
 const linkStyle = 'text-sm text-slate-700 underline hover:text-slate-900'
 
@@ -71,7 +72,9 @@ export function Layout() {
       </header>
       {message && <p role="alert" className="border-b border-red-200 bg-red-50 px-6 py-3 text-sm text-red-800">{message}</p>}
       <main className="flex flex-1 flex-col">
-        <Outlet />
+        <PageHeadings>
+          <Outlet />
+        </PageHeadings>
       </main>
     </div>
   )

@@ -1,10 +1,11 @@
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode, useState } from 'react'
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BrowserRouter, Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { listLinks, setUnauthorizedHandler } from './api.ts'
 import indexHtml from '../index.html?raw'
 import App from './App.tsx'
+import { PageHeading, PageHeadings } from './PageHeading.tsx'
 import { RequireSession } from './auth/RequireSession.tsx'
 import { SessionProvider } from './auth/SessionProvider.tsx'
 import { useSession } from './auth/session-context.ts'
@@ -44,6 +45,23 @@ function deferred() {
   const response = new Promise<Response>((resolve) => (send = resolve))
   return { answer: () => response, send: (value: Response) => act(async () => send(value)) }
 }
+
+// lazy() keeps its first result. Load these pages before any test resets the modules, or they would
+// get a second copy of PageHeading that doesn't share its context with App.
+beforeAll(async () => {
+  for (const [path, title] of [['/dashboard', 'Dashboard'], ['/links/a/analytics', 'Link analytics']]) {
+    vi.stubGlobal('fetch', vi.fn((url: string) => (url === '/api/auth/me' ? Promise.resolve(loggedIn()) : noAnswer())))
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <SessionProvider>
+          <App />
+        </SessionProvider>
+      </MemoryRouter>,
+    )
+    await screen.findByRole('heading', { level: 1, name: title }, { timeout: 3000 })
+    cleanup()
+  }
+})
 
 describe('public pages', () => {
   const renderApp = (path: string) =>
@@ -369,6 +387,216 @@ describe('page titles', () => {
         failDownload()
       }
       await expectTitle("This page didn't load | SnapURL-AI")
+    })
+  })
+})
+
+describe('focus after navigation', () => {
+  const link = {
+    id: 'a',
+    code: 'code-a',
+    shortUrl: 'https://snap.example/a',
+    originalUrl: 'https://example.com/a',
+    expiresAt: null,
+    createdAt: '2026-12-20T12:00:00.000Z',
+  }
+  const report = {
+    range: { timeZone: 'America/New_York', from: '2026-12-25', to: '2026-12-25', interval: 'day' },
+    totals: { inRange: 1, allTime: 1 },
+    series: [{ date: '2026-12-25', clicks: 1 }],
+    referrers: [],
+    otherReferrerClicks: 0,
+    devices: [],
+    browsers: [],
+  }
+
+  // Tests may change the returned answers. StrictMode runs effects twice, as in development.
+  function open(path: string, me: Answer = loggedIn, Page = App, Provider = SessionProvider) {
+    const answers: Record<string, Answer> = {
+      '/api/health': healthy,
+      '/api/auth/me': me,
+      '/api/links': () => Response.json({ links: [link], nextCursor: null }),
+      '/api/analytics': () => Response.json({ ...report, topLinks: [{ ...link, clicks: 1 }] }),
+      '/api/analytics/links/a': () => Response.json({ ...report, link }),
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => answers[url.split('?')[0]]()))
+    window.history.replaceState(null, '', path)
+    render(
+      <StrictMode>
+        <BrowserRouter>
+          <Provider>
+            <Page />
+          </Provider>
+        </BrowserRouter>
+      </StrictMode>,
+    )
+    return answers
+  }
+
+  const findTitle = (name: string) => screen.findByRole('heading', { level: 1, name })
+  const inMain = () => within(screen.getByRole('main'))
+  const inHeader = () => within(screen.getByRole('banner'))
+  const findRowLink = () => inMain().findByRole('link', { name: /analytics/i })
+  const expectFocusOn = async (name: string) => {
+    const title = await findTitle(name)
+    expect(document.activeElement).toBe(title)
+  }
+  // Long enough for a late focus change to show up.
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+  // A real click focuses the control first; fireEvent.click doesn't.
+  function activate(control: HTMLElement) {
+    act(() => control.focus())
+    expect(document.activeElement).toBe(control)
+    fireEvent.click(control)
+  }
+  const goInHistory = (step: number) =>
+    act(async () => {
+      const moved = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+      window.history.go(step)
+      await moved
+    })
+
+  it.each([
+    ['a header link', '/links', () => inHeader().findByRole('link', { name: 'Dashboard' }), 'Dashboard'],
+    ["a row's Analytics link", '/links', findRowLink, 'Link analytics'],
+    ['a top link', '/dashboard', () => inMain().findByRole('link', { name: 'code-a' }), 'Link analytics'],
+    ['the link out of "Page not found"', '/nope', () => inMain().findByRole('link'), 'SnapURL-AI'],
+  ])('moves to the new heading after %s', async (_name, path, findLink, title) => {
+    open(path)
+    activate(await findLink())
+    await expectFocusOn(title)
+  })
+
+  it('moves to the heading after Back and after Forward', async () => {
+    open('/links')
+    activate(await findRowLink())
+    await findTitle('Link analytics')
+    act(() => inMain().getByRole('link', { name: 'My Links' }).focus())
+    await goInHistory(-1)
+    await expectFocusOn('My Links')
+    act(() => screen.getByLabelText('URL').focus())
+    await goInHistory(1)
+    await expectFocusOn('Link analytics')
+  })
+
+  it('moves to "Page not found" after Back', async () => {
+    open('/nope')
+    activate(await inMain().findByRole('link'))
+    await findTitle('SnapURL-AI')
+    await goInHistory(-1)
+    await expectFocusOn('Page not found')
+  })
+
+  it('moves to the login heading when the session has ended', async () => {
+    const answers = open('/links')
+    await findRowLink()
+    answers['/api/analytics'] = loggedOut
+    activate(inHeader().getByRole('link', { name: 'Dashboard' }))
+    await expectFocusOn('Log in')
+  })
+
+  it.each<[string, Answer, string]>([
+    ['/', loggedIn, 'SnapURL-AI'],
+    ['/login', loggedOut, 'Log in'],
+    ['/register', loggedOut, 'Create an account'],
+    ['/dashboard', loggedIn, 'Dashboard'],
+    ['/links', loggedIn, 'My Links'],
+    ['/links/a/analytics', loggedIn, 'Link analytics'],
+    ['/nope', loggedIn, 'Page not found'],
+    ['/links', loggedOut, 'Log in'], // redirected
+    ['/login', loggedIn, 'Dashboard'], // redirected
+  ])('stays put when %s is the first page', async (path, me, title) => {
+    open(path, me)
+    await findTitle(title)
+    await settle()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('stays on a link to the current page', async () => {
+    open('/links')
+    await findRowLink()
+    const current = inHeader().getByRole('link', { name: 'My Links' })
+    activate(current)
+    await settle()
+    expect(document.activeElement).toBe(current)
+  })
+
+  it('stays on Period and Refresh while they load new numbers', async () => {
+    open('/links')
+    activate(await findRowLink())
+    await inMain().findByText('All-time clicks')
+    const period = inMain().getByRole('combobox', { name: 'Period' })
+    act(() => period.focus())
+    fireEvent.change(period, { target: { value: '7' } })
+    await settle()
+    expect(document.activeElement).toBe(period)
+    const refresh = inMain().getByRole('button', { name: 'Refresh' })
+    activate(refresh)
+    await settle()
+    expect(document.activeElement).toBe(refresh)
+  })
+
+  it('moves to a heading that React reuses for another page', () => {
+    function Shared() {
+      const { pathname } = useLocation()
+      return (
+        <>
+          <PageHeading>{pathname}</PageHeading>
+          <Link to="/b">Next</Link>
+        </>
+      )
+    }
+    render(
+      <StrictMode>
+        <MemoryRouter initialEntries={['/a']}>
+          <PageHeadings>
+            <Routes>
+              <Route path="/a" element={<Shared />} />
+              <Route path="/b" element={<Shared />} />
+            </Routes>
+          </PageHeadings>
+        </MemoryRouter>
+      </StrictMode>,
+    )
+    const title = screen.getByRole('heading', { name: '/a' })
+    expect(document.activeElement).toBe(document.body)
+    activate(screen.getByRole('link', { name: 'Next' }))
+    expect(screen.getByRole('heading', { name: '/b' })).toBe(title) // really reused
+    expect(document.activeElement).toBe(title)
+  })
+
+  describe('when the page cannot be downloaded', () => {
+    afterEach(() => {
+      vi.doUnmock('./pages/DashboardPage.tsx')
+      vi.resetModules()
+    })
+
+    async function openWithoutDashboard(path: string) {
+      vi.resetModules()
+      vi.doMock('./pages/DashboardPage.tsx', () => {
+        throw new TypeError('Failed to fetch dynamically imported module')
+      })
+      // Fresh copies, because lazy() remembers its first result.
+      const { default: FreshApp } = await import('./App.tsx')
+      const { SessionProvider: FreshProvider } = await import('./auth/SessionProvider.tsx')
+      open(path, loggedIn, FreshApp, FreshProvider)
+    }
+    // React can hold back the replacement of a loading message for a moment.
+    const findLoadError = () =>
+      screen.findByRole('heading', { level: 1, name: "This page didn't load" }, { timeout: 3000 })
+
+    it('stays put on the first page', async () => {
+      await openWithoutDashboard('/dashboard')
+      await findLoadError()
+      await settle()
+      expect(document.activeElement).toBe(document.body)
+    })
+
+    it('moves to the error heading after a header link', async () => {
+      await openWithoutDashboard('/links')
+      activate(await inHeader().findByRole('link', { name: 'Dashboard' }))
+      const title = await findLoadError()
+      expect(document.activeElement).toBe(title)
     })
   })
 })

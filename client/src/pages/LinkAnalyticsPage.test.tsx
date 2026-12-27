@@ -279,6 +279,18 @@ describe('other errors and controls', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/login'))
   })
 
+  it('moves focus to the login heading when the session ends after Refresh', async () => {
+    const { answers } = stubApi({ analytics: report('a') })
+    renderPage('a')
+
+    await findTotals()
+    answers.analytics = loggedOut
+    button('Refresh').focus()
+    fireEvent.click(button('Refresh'))
+    const title = await screen.findByRole('heading', { level: 1, name: 'Log in' })
+    expect(document.activeElement).toBe(title)
+  })
+
   it('keeps the link details, but not the old numbers, while a new period loads or fails', async () => {
     const { answers, requests } = stubApi({ analytics: report('a') })
     renderPage('a')

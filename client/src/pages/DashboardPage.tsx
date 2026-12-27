@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { AnalyticsReport } from '../analytics/AnalyticsReport.tsx'
 import { BreakdownList } from '../analytics/BreakdownList.tsx'
 import { getAccountAnalytics, type AccountReport } from '../api.ts'
+import { PageHeading } from '../PageHeading.tsx'
 
 function TopLinks({ report }: { report: AccountReport }) {
   const rows = report.topLinks.map(({ id, code, originalUrl, clicks }) => ({
@@ -25,7 +26,7 @@ export function DashboardPage() {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-10">
       <title>Dashboard | SnapURL-AI</title>
-      <h1 className="text-3xl font-bold tracking-tight text-slate-900">Dashboard</h1>
+      <PageHeading>Dashboard</PageHeading>
       <AnalyticsReport load={getAccountAnalytics}>{(report) => <TopLinks report={report} />}</AnalyticsReport>
     </div>
   )

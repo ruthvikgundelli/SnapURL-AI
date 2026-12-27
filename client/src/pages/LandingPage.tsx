@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getHealth } from '../api.ts'
+import { PageHeading } from '../PageHeading.tsx'
 
 type ApiStatus = 'checking' | 'online' | 'offline'
 
@@ -30,9 +31,9 @@ export function LandingPage() {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 px-6 text-center">
       <title>Home | SnapURL-AI</title>
-      <h1 className="text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
+      <PageHeading className="text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
         SnapURL-AI
-      </h1>
+      </PageHeading>
       <p className="max-w-md text-lg text-slate-600">
         Shorten links, track clicks and understand where they lead.
       </p>

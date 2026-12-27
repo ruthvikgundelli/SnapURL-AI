@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link as RouterLink, useParams } from 'react-router'
 import { AnalyticsReport } from '../analytics/AnalyticsReport.tsx'
 import { ApiError, getLinkAnalytics, type AnalyticsQuery, type Link } from '../api.ts'
 import { CopyButton } from '../links/CopyButton.tsx'
+import { PageHeading } from '../PageHeading.tsx'
 
 const external = { target: '_blank', rel: 'noopener noreferrer' }
 
@@ -22,15 +23,10 @@ function LinkDetails({ link }: { link: Link }) {
 
 // The same for a wrong address, a deleted link and someone else's link, so it doesn't say which.
 function LinkNotFound() {
-  const headingRef = useRef<HTMLHeadingElement>(null)
-  // The control the user was on is gone, for example Refresh.
-  useEffect(() => headingRef.current?.focus(), [])
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
       <title>Link not found | SnapURL-AI</title>
-      <h1 ref={headingRef} tabIndex={-1} className="text-3xl font-bold tracking-tight text-slate-900">
-        Link not found
-      </h1>
+      <PageHeading>Link not found</PageHeading>
       <RouterLink to="/links" className="text-slate-700 underline hover:text-slate-900">
         Go to My Links
       </RouterLink>
@@ -63,7 +59,7 @@ function LinkAnalytics({ id }: { id: string }) {
         My Links
       </RouterLink>
       <title>Link analytics | SnapURL-AI</title>
-      <h1 className="text-3xl font-bold tracking-tight text-slate-900">Link analytics</h1>
+      <PageHeading>Link analytics</PageHeading>
       {link && <LinkDetails link={link} />}
       <AnalyticsReport load={load}>{() => null}</AnalyticsReport>
     </div>
