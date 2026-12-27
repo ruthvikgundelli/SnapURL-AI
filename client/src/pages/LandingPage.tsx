@@ -29,6 +29,7 @@ export function LandingPage() {
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 px-6 text-center">
+      <title>Home | SnapURL-AI</title>
       <h1 className="text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
         SnapURL-AI
       </h1>

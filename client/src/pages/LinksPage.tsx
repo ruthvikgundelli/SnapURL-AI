@@ -112,6 +112,7 @@ export function LinksPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-10">
+      <title>My Links | SnapURL-AI</title>
       <h1 className="text-3xl font-bold tracking-tight text-slate-900">My Links</h1>
       <CreateLinkForm onCreated={addLink} />
       <ul ref={listRef} className="flex flex-col gap-4">

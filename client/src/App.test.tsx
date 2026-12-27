@@ -1,8 +1,9 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode, useState } from 'react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { listLinks, setUnauthorizedHandler } from './api.ts'
+import indexHtml from '../index.html?raw'
 import App from './App.tsx'
 import { RequireSession } from './auth/RequireSession.tsx'
 import { SessionProvider } from './auth/SessionProvider.tsx'
@@ -270,6 +271,105 @@ describe('RequireSession', () => {
     expect(setUnauthorizedHandler).toHaveBeenLastCalledWith(expect.any(Function))
     unmount()
     expect(setUnauthorizedHandler).toHaveBeenLastCalledWith(null)
+  })
+})
+
+describe('page titles', () => {
+  // Start from the titles in the real index.html, because React adds its own without removing them.
+  const staticTitles = [...new DOMParser().parseFromString(indexHtml, 'text/html').querySelectorAll('title')]
+  beforeEach(() => document.head.append(...staticTitles))
+  afterEach(() => staticTitles.forEach((title) => title.remove()))
+
+  const linkMissing = () => Response.json({ error: 'Link not found' }, { status: 404 })
+
+  // `other` answers everything except the session check.
+  function renderApp(path: string, me: Answer, other: Answer = noAnswer, Page = App, Provider = SessionProvider) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/auth/me' ? me() : other())))
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <Provider>
+          <Page />
+        </Provider>
+      </MemoryRouter>,
+    )
+  }
+  // React can hold back the replacement of a loading message for a moment.
+  const expectTitle = (title: string) =>
+    waitFor(() => {
+      expect(document.title).toBe(title)
+      expect([...document.head.querySelectorAll('title')].map((element) => element.textContent)).toEqual([title])
+    }, { timeout: 3000 })
+
+  it.each<[string, string, Answer, string]>([
+    ['the home page', '/', loggedOut, 'Home | SnapURL-AI'],
+    ['login', '/login', loggedOut, 'Log in | SnapURL-AI'],
+    ['login while the session is checked', '/login', noAnswer, 'Log in | SnapURL-AI'],
+    ['registration', '/register', loggedOut, 'Create an account | SnapURL-AI'],
+    ['registration while the session is checked', '/register', noAnswer, 'Create an account | SnapURL-AI'],
+    ['the dashboard', '/dashboard', loggedIn, 'Dashboard | SnapURL-AI'],
+    ['My Links', '/links', loggedIn, 'My Links | SnapURL-AI'],
+    ['link analytics', '/links/l1/analytics', loggedIn, 'Link analytics | SnapURL-AI'],
+    ['an unknown address', '/nope', loggedOut, 'Page not found | SnapURL-AI'],
+    ['a private page while the session is checked', '/links', noAnswer, 'Checking your session | SnapURL-AI'],
+    ['a private page when the session check fails', '/links', serverError, "Couldn't check your session | SnapURL-AI"],
+  ])('names %s', async (_name, path, me, title) => {
+    renderApp(path, me)
+    await expectTitle(title)
+  })
+
+  it.each([
+    ['/dashboard', 'Dashboard | SnapURL-AI'],
+    ['/links', 'My Links | SnapURL-AI'],
+    ['/links/l1/analytics', 'Link analytics | SnapURL-AI'],
+  ])('keeps the title of %s when its data fails to load', async (path, title) => {
+    renderApp(path, loggedIn, serverError)
+    await screen.findByRole('alert')
+    await expectTitle(title)
+  })
+
+  it('names a link that does not exist', async () => {
+    renderApp('/links/l1/analytics', loggedIn, linkMissing)
+    await expectTitle('Link not found | SnapURL-AI')
+  })
+
+  it('changes when the visitor moves to another page', async () => {
+    renderApp('/login', loggedOut)
+    await expectTitle('Log in | SnapURL-AI')
+    fireEvent.click(await screen.findByRole('link', { name: 'Create an account' }))
+    await expectTitle('Create an account | SnapURL-AI')
+    fireEvent.click(screen.getByRole('link', { name: 'SnapURL-AI' }))
+    await expectTitle('Home | SnapURL-AI')
+  })
+
+  describe.each([
+    ['/dashboard', './pages/DashboardPage.tsx'],
+    ['/links/l1/analytics', './pages/LinkAnalyticsPage.tsx'],
+  ])('while %s downloads', (path, file) => {
+    afterEach(() => {
+      vi.doUnmock(file)
+      vi.resetModules()
+    })
+
+    it('says it is loading, then that it failed', async () => {
+      let failDownload!: () => void
+      vi.resetModules()
+      vi.doMock(file, () => new Promise((_resolve, reject) => {
+        failDownload = () => reject(new TypeError('Failed to fetch dynamically imported module'))
+      }))
+      // Fresh copies, because lazy() remembers its first result.
+      const { default: FreshApp } = await import('./App.tsx')
+      const { SessionProvider: FreshProvider } = await import('./auth/SessionProvider.tsx')
+      renderApp(path, loggedIn, noAnswer, FreshApp, FreshProvider)
+
+      await screen.findByText('Loading…')
+      await waitFor(() => expect(failDownload).toBeTruthy())
+      try {
+        await expectTitle('Loading | SnapURL-AI')
+      } finally {
+        failDownload()
+      }
+      await expectTitle("This page didn't load | SnapURL-AI")
+    })
   })
 })
 

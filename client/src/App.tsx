@@ -11,6 +11,7 @@ import { RegisterPage } from './pages/RegisterPage.tsx'
 function PageLoadError() {
   return (
     <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+      <title>This page didn't load | SnapURL-AI</title>
       <h1 className="text-3xl font-bold tracking-tight text-slate-900">This page didn't load</h1>
       <button
         type="button"
@@ -32,7 +33,12 @@ const LinkAnalyticsPage = lazy(() =>
   import('./pages/LinkAnalyticsPage.tsx').then((page) => ({ default: page.LinkAnalyticsPage })).catch(showLoadError),
 )
 
-const loading = <p role="status" className="p-6 text-center text-slate-600">Loading…</p>
+const loading = (
+  <>
+    <title>Loading | SnapURL-AI</title>
+    <p role="status" className="p-6 text-center text-slate-600">Loading…</p>
+  </>
+)
 
 function App() {
   return (

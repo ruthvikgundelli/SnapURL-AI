@@ -9,13 +9,17 @@ export function RequireSession() {
   switch (session.status) {
     case 'loading':
       return (
-        <p role="status" className="p-6 text-center text-slate-600">
-          Checking your session…
-        </p>
+        <>
+          <title>Checking your session | SnapURL-AI</title>
+          <p role="status" className="p-6 text-center text-slate-600">
+            Checking your session…
+          </p>
+        </>
       )
     case 'error':
       return (
         <div className="flex flex-col items-center gap-4 p-6 text-center">
+          <title>Couldn't check your session | SnapURL-AI</title>
           <p role="alert" className="text-slate-700">
             We couldn't check whether you're logged in.
           </p>

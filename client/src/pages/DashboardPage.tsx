@@ -24,6 +24,7 @@ function TopLinks({ report }: { report: AccountReport }) {
 export function DashboardPage() {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-10">
+      <title>Dashboard | SnapURL-AI</title>
       <h1 className="text-3xl font-bold tracking-tight text-slate-900">Dashboard</h1>
       <AnalyticsReport load={getAccountAnalytics}>{(report) => <TopLinks report={report} />}</AnalyticsReport>
     </div>

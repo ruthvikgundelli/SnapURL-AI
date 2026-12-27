@@ -53,9 +53,12 @@ export function AuthForm(props: Props) {
     setSending(false)
   }
 
+  // One string, because React allows a title only one child.
+  const pageTitle = <title>{`${props.title} | SnapURL-AI`}</title>
+
   // No form until the first check answers: its late 401 would undo a login made meanwhile.
   if (session.status === 'loading') {
-    return <p role="status" className="p-6 text-center text-slate-600">Checking your session…</p>
+    return <>{pageTitle}<p role="status" className="p-6 text-center text-slate-600">Checking your session…</p></>
   }
   // Covers both a login that just succeeded and a visitor who was already logged in.
   // `from` comes from router state, never the URL, so a crafted link can't choose it.
@@ -63,6 +66,7 @@ export function AuthForm(props: Props) {
 
   return (
     <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center gap-6 px-6 py-10">
+      {pageTitle}
       <h1 className="text-3xl font-bold tracking-tight text-slate-900">{props.title}</h1>
       <form onSubmit={submit} className="flex flex-col gap-4">
         {error?.general && <p role="alert" className={errorStyle}>{error.general}</p>}
