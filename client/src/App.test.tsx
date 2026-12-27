@@ -512,6 +512,25 @@ describe('focus after navigation', () => {
     expect(document.activeElement).toBe(document.body)
   })
 
+  it.each<[string, string, Answer, string]>([
+    ['the page, after a success', '/links', loggedIn, 'My Links'],
+    ['the page, after a success', '/dashboard', loggedIn, 'Dashboard'],
+    ['login, when logged out', '/links', loggedOut, 'Log in'],
+    ['the error, after another failure', '/links', serverError, "We couldn't check whether you're logged in."],
+  ])('moves to %s (%s), when the session check is retried', async (_name, path, answer, title) => {
+    const answers = open(path, serverError)
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    await settle()
+    expect(document.activeElement).toBe(document.body) // the first failure doesn't move focus
+    const next = deferred()
+    answers['/api/auth/me'] = next.answer
+    activate(retry)
+    expect(screen.getByText('Checking your session…')).toBeTruthy()
+    expect(document.activeElement).toBe(document.body) // Retry is gone and there is no heading yet
+    await next.send(await answer())
+    await expectFocusOn(title)
+  })
+
   it('stays on a link to the current page', async () => {
     open('/links')
     await findRowLink()
