@@ -13,7 +13,7 @@ export function Field({ id, label, hint, error, ...input }: Props) {
         id={id}
         aria-invalid={error !== undefined}
         aria-describedby={notes || undefined}
-        className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-slate-900 aria-invalid:border-red-700"
+        className="w-full rounded-md border border-slate-500 bg-white px-3 py-2 text-slate-900 aria-invalid:border-red-700"
       />
       {hint && <p id={`${id}-hint`} className="text-sm text-slate-600">{hint}</p>}
       {error && <p id={`${id}-error`} className={errorStyle}>{error}</p>}

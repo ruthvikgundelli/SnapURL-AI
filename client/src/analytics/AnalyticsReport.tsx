@@ -8,7 +8,7 @@ import { formatDate, useAnalytics, type LoadReport } from './useAnalytics.ts'
 
 const buttonStyle = 'rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700'
 const labelStyle = 'flex flex-col gap-1 text-sm font-medium text-slate-700'
-const selectStyle = 'rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900'
+const selectStyle = 'rounded-md border border-slate-500 bg-white px-3 py-2 text-slate-900'
 
 // A 400 here is about our own query, so its message means nothing to the user.
 const reportMessage = (error: unknown) =>

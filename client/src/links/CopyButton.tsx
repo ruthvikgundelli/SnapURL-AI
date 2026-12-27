@@ -36,7 +36,7 @@ export function CopyButton({ shortUrl }: { shortUrl: string }) {
           type="button"
           onClick={copy}
           aria-label={`Copy ${shortUrl}`}
-          className="rounded-md border border-slate-400 px-3 py-1 text-sm font-medium text-slate-900 hover:bg-slate-100"
+          className="rounded-md border border-slate-500 px-3 py-1 text-sm font-medium text-slate-900 hover:bg-slate-100"
         >
           Copy
         </button>
@@ -50,7 +50,7 @@ export function CopyButton({ shortUrl }: { shortUrl: string }) {
             readOnly
             value={shortUrl}
             aria-label={`Short URL ${shortUrl}`}
-            className="w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-sm text-slate-900"
+            className="w-full rounded-md border border-slate-500 bg-white px-3 py-2 text-sm text-slate-900"
           />
         </>
       )}
