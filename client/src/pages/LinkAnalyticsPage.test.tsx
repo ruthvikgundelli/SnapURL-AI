@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode, type ReactNode } from 'react'
 import { BrowserRouter } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Issue, Link, LinkReport } from '../api.ts'
 import App from '../App.tsx'
 import { SessionProvider } from '../auth/SessionProvider.tsx'
@@ -116,6 +116,15 @@ const findTotals = () => screen.findByText('All-time clicks')
 const notFound = () => screen.findByRole('heading', { level: 1, name: 'Link not found' })
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 const destination = (id: string) => screen.queryByRole('link', { name: `https://example.com/${id}` })
+
+// lazy() keeps its first result. Load the page now, before a test below resets the modules,
+// or it would get a second api.ts that never reports an ended session.
+beforeAll(async () => {
+  stubApi()
+  renderPage()
+  await heading()
+  cleanup()
+})
 
 describe('access', () => {
   it('sends a logged-out visitor to login without asking for analytics, then back to the same link', async () => {

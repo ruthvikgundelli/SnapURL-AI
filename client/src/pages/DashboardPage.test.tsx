@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode, type ReactNode } from 'react'
 import { BrowserRouter } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { AccountReport, Issue } from '../api.ts'
 import App from '../App.tsx'
 import { SessionProvider } from '../auth/SessionProvider.tsx'
@@ -116,6 +116,15 @@ const number = (value: number) => value.toLocaleString()
 // Noon in the local zone is on the right calendar day everywhere.
 const day = (date: string, options: Intl.DateTimeFormatOptions = { dateStyle: 'medium' }) =>
   new Date(`${date}T12:00:00`).toLocaleDateString(undefined, options)
+
+// lazy() keeps its first result. Load the page now, before a test below resets the modules,
+// or it would get a second api.ts that never reports an ended session.
+beforeAll(async () => {
+  stubApi()
+  renderDashboard()
+  await heading()
+  cleanup()
+})
 
 describe('access', () => {
   it('shows the page to a logged-in user', async () => {
