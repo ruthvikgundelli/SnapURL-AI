@@ -57,7 +57,7 @@ function Controls({ request, change, refresh, loading, refreshRef }: ControlsPro
         type="button"
         onClick={refresh}
         aria-disabled={loading}
-        className={`${buttonStyle} aria-disabled:opacity-60`}
+        className={`${buttonStyle} aria-disabled:bg-slate-900 aria-disabled:text-slate-400`}
       >
         Refresh
       </button>

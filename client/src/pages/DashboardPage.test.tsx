@@ -542,6 +542,22 @@ describe('controls', () => {
     expect(total('Clicks in this period')).toBe('77')
   })
 
+  it("dims Refresh's label while loading, not its focus outline", async () => {
+    const { answers } = stubApi({ analytics: report() })
+    renderDashboard()
+
+    await findTotals()
+    answers.analytics = noAnswer
+    fireEvent.click(button('Refresh'))
+
+    const refresh = button('Refresh')
+    expect(refresh.getAttribute('aria-disabled')).toBe('true')
+    // Opacity would fade the outline too.
+    expect(refresh.className).not.toContain('opacity')
+    expect(refresh.className).toContain('aria-disabled:text-slate-400')
+    expect(refresh.className).toContain('focus-visible:outline-blue-500')
+  })
+
   it('cancels the request when the page is left', async () => {
     const { requests } = stubApi({ analytics: noAnswer })
     renderDashboard()
