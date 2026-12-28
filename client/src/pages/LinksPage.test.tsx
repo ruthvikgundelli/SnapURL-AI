@@ -116,6 +116,12 @@ const rows = () => screen.getAllByRole('listitem')
 const rowCodes = () => rows().map((row) => within(row).getAllByRole('link')[0]!.textContent!.split('/').pop())
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
 const loadMore = () => fireEvent.click(button('Load more'))
+const listStatus = () => screen.getByRole('list').nextElementSibling
+// Like a real press: the button has focus when it is clicked.
+const press = (name: string) => {
+  button(name).focus()
+  fireEvent.click(button(name))
+}
 
 describe('list', () => {
   it('shows loading, then the links in the order the server sent', async () => {
@@ -202,15 +208,17 @@ describe('load more', () => {
     expect(rowCodes()).toEqual(['a', 'b', 'c'])
   })
 
-  it('keeps the rows and ignores a second click while loading', async () => {
+  it('keeps the rows and ignores more clicks while loading', async () => {
     const { answers, listCalls } = await renderFirstPage()
     const before = listCalls().length
 
     answers.list = noAnswer
     loadMore()
     const loading = button('Loading…')
-    expect(loading.disabled).toBe(true)
-    fireEvent.click(loading)
+    // A disabled button would lose focus in a real browser.
+    expect(loading.disabled).toBe(false)
+    expect(loading.getAttribute('aria-disabled')).toBe('true')
+    for (let click = 0; click < 5; click++) fireEvent.click(loading)
     expect(listCalls().length).toBe(before + 1)
     expect(rowCodes()).toEqual(['a', 'b'])
   })
@@ -252,6 +260,274 @@ describe('load more', () => {
     await next.send(page([makeLink('c')])())
     expect(shortLink('c')).toBeTruthy()
     expect(document.activeElement).toBe(shortLink('a'))
+  })
+
+  it('leaves focus alone when the user moves on just before the new rows appear', async () => {
+    const { answers } = await renderFirstPage()
+
+    const next = deferred()
+    answers.list = next.answer
+    press('Load more')
+    // Inside act, React has the answer but has not drawn it yet.
+    await act(async () => {
+      await next.send(page([makeLink('c')], 'next+2')())
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(rowCodes()).toEqual(['a', 'b'])
+      button('Create link').focus()
+    })
+    expect(rowCodes()).toEqual(['a', 'b', 'c'])
+    expect(document.activeElement).toBe(button('Create link'))
+  })
+
+  it('keeps focus on the button through failures, then moves it to the first new link', async () => {
+    const { answers } = await renderFirstPage()
+    answers.list = failure(500, INTERNAL)
+
+    for (const name of ['Load more', 'Retry']) {
+      press(name)
+      expect(document.activeElement).toBe(button('Loading…'))
+      await screen.findByRole('alert')
+      expect(document.activeElement).toBe(button('Retry'))
+    }
+    answers.list = page([makeLink('c')], 'next+2')
+    press('Retry')
+    await findShortLink('c')
+    expect(document.activeElement).toBe(shortLink('c'))
+  })
+
+  it('moves focus to the last link when the last page has only links already shown', async () => {
+    const { answers } = await renderFirstPage()
+
+    answers.list = page([makeLink('b')])
+    press('Load more')
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Loading…' })).toBeNull())
+    expect(rowCodes()).toEqual(['a', 'b'])
+    expect(document.activeElement).toBe(shortLink('b'))
+  })
+
+  it('keeps focus on Load more when a page has only links already shown but more remain', async () => {
+    const { answers } = await renderFirstPage()
+
+    answers.list = page([makeLink('b')], 'next+2')
+    press('Load more')
+    await screen.findByRole('button', { name: 'Load more' })
+    expect(document.activeElement).toBe(button('Load more'))
+  })
+})
+
+// jsdom has no layout or colors, so these check what keeps the button still and
+// its outline at full strength. The sizes and contrast were measured in Chrome.
+describe('the button while loading', () => {
+  it.each([
+    ['on the first page', failure(500, INTERNAL)],
+    ['after Load more', page([makeLink('a')], 'next+1')],
+  ])('stays in place when Retry removes the error, %s', async (_name, first) => {
+    const { answers, listCalls } = stubApi({ list: first })
+    renderLinks()
+    const control = await screen.findByRole('button', { name: /^(Retry|Load more)$/ })
+    answers.list = failure(500, INTERNAL)
+    if (control.textContent === 'Load more') press('Load more')
+    const alert = await screen.findByRole('alert')
+    const row = control.parentElement!
+
+    // Beside the button, after it, in a row that keeps its height without it.
+    expect(alert.parentElement).toBe(row)
+    expect(row.firstElementChild).toBe(control)
+    expect(row.className).toMatch(/min-h-15 .*sm:min-h-10/) // three lines on a phone
+
+    const before = listCalls().length
+    answers.list = noAnswer
+    press('Retry')
+    fireEvent.click(control)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect([...row.children]).toEqual([control])
+    expect(document.activeElement).toBe(control)
+    expect(listCalls().length).toBe(before + 1)
+  })
+
+  it('dims its label, not its focus outline', async () => {
+    const { answers } = stubApi({ list: page([makeLink('a')], 'next+1') })
+    renderLinks()
+    await findShortLink('a')
+    answers.list = noAnswer
+    press('Load more')
+
+    const { className } = button('Loading…')
+    // Opacity would fade the outline too.
+    expect(className).not.toContain('opacity')
+    expect(className).toContain('aria-disabled:text-slate-400')
+    expect(className).toContain('focus-visible:outline-blue-500')
+  })
+
+  it('stays dark enough for its focus outline when hovered', async () => {
+    stubApi({ list: failure(500, INTERNAL) })
+    renderLinks()
+
+    // Measured in Chrome: slate-700 left the blue outline under 3:1.
+    expect((await screen.findByRole('button', { name: 'Retry' })).className).toContain('hover:bg-slate-800')
+  })
+})
+
+// The rows that replace the button can put a link under the mouse.
+describe('a second click where the button was', () => {
+  const spot = { left: 24, right: 136, top: 500, bottom: 536 } as DOMRect
+  const inside = { detail: 1, clientX: 60, clientY: 520 }
+  afterEach(() => void Reflect.deleteProperty(navigator, 'clipboard'))
+  // False when the page cancelled the click.
+  const clickLink = (init: MouseEventInit) => fireEvent.click(shortLink('new'), init)
+
+  async function loadRowsWith(name: 'Retry' | 'Load more', detail = 1) {
+    const { answers } = stubApi({ list: name === 'Retry' ? failure(500, INTERNAL) : page([makeLink('old')], 'next+1') })
+    renderLinks()
+    const control = await screen.findByRole('button', { name })
+    vi.spyOn(control, 'getBoundingClientRect').mockReturnValue(spot)
+    answers.list = page([makeLink('new')])
+    fireEvent.click(control, { detail })
+    await findShortLink('new')
+  }
+
+  it.each(['Retry', 'Load more'] as const)('opens and copies nothing right after %s', async (name) => {
+    const writeText = vi.fn(() => Promise.resolve())
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    await loadRowsWith(name)
+
+    expect(clickLink(inside)).toBe(false)
+    fireEvent.click(screen.getByRole('link', { name: 'Analytics for http://localhost:5050/new' }), inside)
+    expect(window.location.pathname).toBe('/links')
+    fireEvent.click(screen.getByRole('button', { name: 'Copy http://localhost:5050/new' }), inside)
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('leaves every other click alone', async () => {
+    await loadRowsWith('Load more')
+
+    expect(clickLink({ ...inside, clientY: 560 })).toBe(true) // elsewhere
+    expect(clickLink({ ...inside, clientX: 200 })).toBe(true)
+    expect(clickLink({ ...inside, detail: 0 })).toBe(true) // the keyboard
+    const now = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + 500)
+    expect(clickLink(inside)).toBe(true) // later
+  })
+
+  it('opens nothing at the first spot when the button moves and is clicked again while loading', async () => {
+    const { answers } = stubApi({ list: page([makeLink('old')], 'next+1') })
+    renderLinks()
+    const control = await screen.findByRole('button', { name: 'Load more' })
+    const rect = vi.spyOn(control, 'getBoundingClientRect').mockReturnValue(spot)
+    const next = deferred()
+    answers.list = next.answer
+    fireEvent.click(control, inside)
+    rect.mockReturnValue({ ...spot, top: 700, bottom: 736 })
+    fireEvent.click(control, { ...inside, clientY: 720 })
+    await next.send(page([makeLink('new')])())
+
+    expect(clickLink(inside)).toBe(false)
+  })
+
+  it.each(['Retry', 'Load more'] as const)('leaves a mouse click alone after %s by keyboard', async (name) => {
+    await loadRowsWith(name, 0)
+
+    expect(clickLink(inside)).toBe(true)
+  })
+})
+
+it('leaves focus alone when the first page loads', async () => {
+  stubApi({ list: page([makeLink('a')]) })
+  renderLinks()
+
+  await findShortLink('a')
+  expect(document.activeElement).toBe(document.body)
+})
+
+describe('focus after Retry on the first page', () => {
+  async function renderFailed() {
+    const api = stubApi({ list: networkFailure })
+    renderLinks()
+    await screen.findByRole('alert')
+    return api
+  }
+
+  it('stays on the button while loading, then moves to the first link', async () => {
+    const { answers } = await renderFailed()
+
+    const next = deferred()
+    answers.list = next.answer
+    press('Retry')
+    expect(document.activeElement).toBe(button('Loading…'))
+    // The button already says it, so the status would say it twice.
+    expect(listStatus()?.textContent).toBe('')
+    await next.send(page([makeLink('a'), makeLink('b')])())
+    expect(document.activeElement).toBe(shortLink('a'))
+  })
+
+  it('stays on Retry each time it fails, then moves to the first link', async () => {
+    const { answers } = await renderFailed()
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      press('Retry')
+      const alert = await screen.findByRole('alert')
+      expect(document.activeElement).toBe(button('Retry'))
+      expect(alert.previousElementSibling).toBe(button('Retry'))
+    }
+    answers.list = page([makeLink('a')])
+    press('Retry')
+    await findShortLink('a')
+    expect(document.activeElement).toBe(shortLink('a'))
+  })
+
+  it('sends one request for rapid clicks, even before the page redraws', async () => {
+    const { answers, listCalls } = await renderFailed()
+    const before = listCalls().length
+
+    answers.list = noAnswer
+    const retry = button('Retry')
+    act(() => {
+      retry.click()
+      retry.click()
+    })
+    for (let click = 0; click < 3; click++) fireEvent.click(retry)
+    expect(listCalls().length).toBe(before + 1)
+  })
+
+  it('moves to the empty message when there are no links', async () => {
+    const { answers } = await renderFailed()
+
+    answers.list = emptyList
+    press('Retry')
+    const message = await screen.findByText(EMPTY)
+    expect(document.activeElement).toBe(message)
+  })
+
+  it.each([
+    { name: 'succeeds', answer: page([makeLink('a')]) },
+    { name: 'fails', answer: failure(500, INTERNAL) },
+  ])('leaves focus alone when the user has moved on and Retry $name', async ({ answer }) => {
+    const { answers } = await renderFailed()
+
+    const next = deferred()
+    answers.list = next.answer
+    press('Retry')
+    expect(document.activeElement).toBe(button('Loading…'))
+    button('Create link').focus()
+    await next.send(await answer())
+    expect(screen.queryByRole('button', { name: 'Loading…' })).toBeNull()
+    expect(document.activeElement).toBe(button('Create link'))
+  })
+
+  it('ignores a late answer to an aborted request', async () => {
+    const stale = deferred()
+    const lists: Answer[] = [stale.answer, networkFailure]
+    stubApi({ list: () => (lists.shift() ?? noAnswer)() })
+    // Without its signal, the request that StrictMode aborts can still be answered.
+    const stub = fetch
+    vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => stub(url, { ...init, signal: null }))
+    renderLinks()
+    await screen.findByRole('alert')
+
+    press('Retry')
+    await stale.send(page([makeLink('stale')])())
+    expect(screen.queryByRole('listitem')).toBeNull()
+    expect(document.activeElement).toBe(button('Loading…'))
   })
 })
 
