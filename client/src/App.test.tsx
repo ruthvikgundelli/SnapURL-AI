@@ -531,6 +531,48 @@ describe('focus after navigation', () => {
     await expectFocusOn(title)
   })
 
+  describe('the skip link', () => {
+    const skipLink = () => screen.getByRole('link', { name: 'Skip to main content' })
+
+    it.each<[string, Answer, string]>([
+      ['/links', loggedIn, 'My Links'],
+      ['/login', loggedOut, 'Log in'],
+    ])('comes first on %s and moves to the main content', async (path, me, title) => {
+      open(path, me)
+      await findTitle(title)
+      expect(document.querySelector('a, button, input, select, [tabindex]')).toBe(skipLink())
+      activate(skipLink())
+      await settle()
+      expect(document.activeElement).toBe(screen.getByRole('main'))
+    })
+
+    it('keeps the address, the history and the page to return to after login', async () => {
+      open('/links', loggedOut)
+      await findTitle('Log in')
+      const before = { url: window.location.href, length: window.history.length, state: window.history.state }
+      expect(before.state.usr.from.pathname).toBe('/links')
+      activate(skipLink())
+      await settle()
+      expect({ url: window.location.href, length: window.history.length, state: window.history.state }).toEqual(before)
+    })
+  })
+
+  // Measured in Chrome: the browser's own outline was under 3:1 against these dark buttons.
+  const outline = ['focus-visible:outline-2', 'focus-visible:outline-offset-2', 'focus-visible:outline-blue-500']
+  const expectOutline = (button: HTMLElement) =>
+    expect(button.className.split(' ')).toEqual(expect.arrayContaining(outline))
+
+  it.each<[string, string, Answer]>([
+    ['Log in', '/login', loggedOut],
+    ['Create account', '/register', loggedOut],
+    ['Create link', '/links', loggedIn],
+    ['Refresh', '/dashboard', loggedIn],
+    ['Retry', '/links', serverError], // the session check
+  ])('outlines %s on %s clearly', async (name, path, me) => {
+    open(path, me)
+    expectOutline(await inMain().findByRole('button', { name }))
+  })
+
   describe('when the session check fails', () => {
     const message = "We couldn't check whether you're logged in."
     // Focusing the heading reads it out, so an alert as well would say it twice.
@@ -644,9 +686,10 @@ describe('focus after navigation', () => {
 
     it('stays put on the first page', async () => {
       await openWithoutDashboard('/dashboard')
-      await findLoadError()
+      const title = await findLoadError()
       await settle()
       expect(document.activeElement).toBe(document.body)
+      expect(screen.getByRole('alert').contains(title)).toBe(true)
     })
 
     it('moves to the error heading after a header link', async () => {
@@ -654,6 +697,10 @@ describe('focus after navigation', () => {
       activate(await inHeader().findByRole('link', { name: 'Dashboard' }))
       const title = await findLoadError()
       expect(document.activeElement).toBe(title)
+      // Focusing the heading reads it out, so an alert as well would say it twice.
+      await settle()
+      expect(screen.queryByRole('alert')).toBeNull()
+      expectOutline(inMain().getByRole('button', { name: 'Reload page' }))
     })
   })
 })

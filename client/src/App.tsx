@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react'
 import { Route, Routes } from 'react-router'
 import { Layout } from './Layout.tsx'
-import { PageHeading } from './PageHeading.tsx'
+import { ErrorHeading } from './PageHeading.tsx'
 import { RequireSession } from './auth/RequireSession.tsx'
 import { LandingPage } from './pages/LandingPage.tsx'
 import { LinksPage } from './pages/LinksPage.tsx'
@@ -11,13 +11,13 @@ import { RegisterPage } from './pages/RegisterPage.tsx'
 
 function PageLoadError() {
   return (
-    <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
       <title>This page didn't load | SnapURL-AI</title>
-      <PageHeading>This page didn't load</PageHeading>
+      <ErrorHeading>This page didn't load</ErrorHeading>
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
+        className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
       >
         Reload page
       </button>

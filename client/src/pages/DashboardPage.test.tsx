@@ -573,7 +573,7 @@ describe('when the page cannot be downloaded', () => {
     // React can hold back the replacement of a loading message for a moment.
     const alert = within(await screen.findByRole('alert', undefined, { timeout: 3000 }))
     expect(alert.getByRole('heading', { level: 1, name: "This page didn't load" })).toBeTruthy()
-    expect(alert.getByRole('button', { name: 'Reload page' })).toBeTruthy()
+    expect(within(screen.getByRole('main')).getByRole('button', { name: 'Reload page' })).toBeTruthy()
     const header = within(screen.getByRole('banner'))
     expect(header.getByRole('link', { name: 'My Links' })).toBeTruthy()
     expect(header.getByRole('button', { name: 'Log out on all devices' })).toBeTruthy()

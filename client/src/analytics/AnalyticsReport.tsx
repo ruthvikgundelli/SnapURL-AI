@@ -6,7 +6,7 @@ import { BreakdownList } from './BreakdownList.tsx'
 import { ClicksChart } from './ClicksChart.tsx'
 import { formatDate, useAnalytics, type LoadReport } from './useAnalytics.ts'
 
-const buttonStyle = 'rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700'
+const buttonStyle = 'rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500'
 const labelStyle = 'flex flex-col gap-1 text-sm font-medium text-slate-700'
 const selectStyle = 'rounded-md border border-slate-500 bg-white px-3 py-2 text-slate-900'
 
