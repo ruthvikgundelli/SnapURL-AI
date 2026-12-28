@@ -127,6 +127,17 @@ const envSchema = databaseEnvSchema
     CLICK_FLUSH_MAX_ATTEMPTS: positiveInteger(3),
     // Graceful shutdown (Milestone 3, M6): one deadline for requests, the click drain and the disconnect.
     SHUTDOWN_TIMEOUT_MS: positiveInteger(10_000),
+    // Google Gemini (Milestone 5, C4). Optional: without a key, AI analysis is off.
+    // The key is sent as an HTTP header, so only visible ASCII characters are allowed.
+    GEMINI_API_KEY: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .regex(/^[!-~]+$/, { error: "must contain only visible ASCII characters, without spaces" })
+        .refine((value) => !isPlaceholderSecret(value), { error: "must not be a placeholder value" })
+        .optional(),
+    ),
+    GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-3.5-flash-lite")),
   })
   // Both origins depend on NODE_ENV: required in production, a local default elsewhere.
   .superRefine((env, ctx) => {
