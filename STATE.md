@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-25 · Branch: `feature/analytics` (local, not pushed), from `fix/cubot-bot-filter` at `2db3ccf` · `develop` and `origin/develop` are both at `3916f13`
+Last updated: 2026-12-28 · Branch: `feature/analytics-frontend` (local, not pushed), from `feature/analytics` at `a3860d5` · HEAD before the B8 documentation commit: `4a25c91` · `develop` and `origin/develop` are both at `3916f13`
 
 ## Milestones
 | # | Milestone | Status |
@@ -9,8 +9,9 @@ Last updated: 2026-12-25 · Branch: `feature/analytics` (local, not pushed), fro
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
-| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **In progress:** plan approved 2026-12-22 (`docs/MILESTONE-4-PLAN.md`); M4A tasks P0 and A1–A9 done, with one accepted A8 exception (small-link 365-day target missed); M4B not started |
-| 5–7 | AI, profiles, deployment | Planned |
+| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **Implementation complete** (2026-12-28), local and not pushed: M4A (P0, A1–A9) and M4B (B1–B7), with one accepted A8 exception (small-link 365-day target missed). Plan: `docs/MILESTONE-4-PLAN.md`. B8 documentation approved 2026-12-28 |
+| 5 | AI link analysis | **Next**, not started; needs a plan and approval |
+| 6–7 | Profiles, deployment | Planned |
 
 ## Milestone 1 verification
 
@@ -421,7 +422,7 @@ Plan (Revision 3): `~/.claude/plans/pasted-content-id-f3bb-we-are-abstract-feige
 ## Milestone 4 progress
 Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch, stage, commit, push, merge, install and seed or benchmark run needs its own approval.
 - Decisions (approved, not to be reopened): reports in the viewer's local time zone with UTC storage; a small built-in device and browser classifier; a minimal React frontend inside Milestone 4; live queries on `clicks`, with no cache and no totals table. The A8 performance targets are accepted as initial acceptance criteria.
-- PR #1 (`develop` into `main`, Milestones 0–3): open and not merged, head `3916f13` (checked 2026-12-22). Merging it is the developer's decision, using a merge commit.
+- PR #1 (`develop` into `main`, Milestones 0–3): open and not merged, head `3916f13` (checked 2026-12-28). Merging it is the developer's decision, using a merge commit.
 - **P0** Cubot bot-filter fix (prerequisite, branch `fix/cubot-bot-filter`): done, `2db3ccf` "fix(clicks): count visits from Cubot phones"
   - `bot` became `(?<!cu)bot` in `BOT_PATTERN`, its test and `docs/analytics-policy.md`. Earlier Cubot visits were never stored, so they can't be recovered.
   - Baseline at `3916f13`: typecheck ✅, build ✅, unit 504/504 ✅, integration 110/110 ✅. The new tests failed before the fix (3 failed, 19 passed in `bot-filter.test.ts`).
@@ -429,7 +430,7 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
   - P0 commit: made by Claude after the developer's explicit approval; parent `3916f13`, exactly the 3 approved files (20 insertions, 3 deletions). Not pushed.
 - **A1** save the plan and correct this file: done, `f365362`. Documentation only, so no tests were run.
 - **A2–A7** are done on `feature/analytics`, not pushed:
-  - A2 `c2aa97d` device and browser classifier; A3 `0f31cb4` query validation; A4 `d55b8cb` report service; A5 `117573e` link endpoint; A6 `9624499` account endpoint; A7 `45f8b1b` sample data script (run on `snapurl_bench`; no run on `snapurl_dev` is recorded)
+  - A2 `c2aa97d` device and browser classifier; A3 `0f31cb4` query validation; A4 `d55b8cb` report service; A5 `117573e` link endpoint; A6 `9624499` account endpoint; A7 `45f8b1b` sample data script (run on `snapurl_bench`; `snapurl_dev` also holds its demo account, but who ran it there and when is not recorded)
 - **Changes made during A8**, each approved separately. The plan expected no migration, and no redirect or buffer change after P0:
   - `bf75fda` covering index (migration `20261222080538_clicks_covering_index`), and stored referrers limited to 1,024 characters
   - `7f5e605` buffered clicks no longer keep full request headers in memory
@@ -444,9 +445,61 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
   - **Accepted exception:** the small-link 365-day target is **not met**: median 72 ms in the retest, against a target of under 50 ms. The developer accepted this as a known limitation. It is not a pass, and the target is unchanged.
   - Part 2 (redirects under report load): **passed** on 2026-12-25 at `f184665`. Median p99 ratio 1.0 (limit 2.0), 3,221,736 clicks recorded and written, 0 dropped. Baseline p99 spread was exactly at the 25% limit, and pair 3 was slower (p99 ratio 1.6) for an unexplained reason. Two earlier runs failed and one was inconclusive.
   - Evidence: `evidence/a8-part1-pass-2026-12-25/` and `evidence/a8-part2-pass-2026-12-25/`.
-- **A9** (M4A documentation): done; see `git log` for its commit. Changed `README.md`, `docs/analytics-policy.md` and this file.
+- **A9** (M4A documentation): done, `a3860d5`. Changed `README.md`, `docs/analytics-policy.md` and this file.
   - Both README curl examples were run on 2026-12-25 against `snapurl_dev`, with one new account, link and click: each returned `200` with `inRange` 1.
-- Next: M4A acceptance is the developer's decision. M4B has not started and needs approval.
+- **M4A** is closed: A8 was accepted on 2026-12-25 with its exception, and the developer then approved starting M4B from `a3860d5`.
+
+### Milestone 4B (React web app)
+Branch `feature/analytics-frontend`, local and not pushed. No server code changed: `git diff a3860d5..4a25c91 -- server` is empty.
+
+| Task | Commit | Client tests |
+|---|---|---|
+| **B1** test setup and API module | `c1c8500` | 23 |
+| **B2** routing and session state | `59644c2` | 42 |
+| **B3** login, registration and logout | `d1b06f1` | 99 |
+| **B4** My Links | `bab2ef8` | 147 |
+| **B5** analytics dashboard | `8a5fe41` | 184 |
+| **B6** link analytics page | `f542f4e` | 210 |
+| **B7** page titles | `037b6f3` | 228 (1 failed in the B8 rerun) |
+| **B7** flaky and order-dependent tests | `3d61cb2` | 228 (38 skipped in the B8 rerun) |
+| **B7** control border contrast | `9898af9` | 228 |
+| **B7** focus moves to the page heading | `23d508a` | 261 |
+| **B7** focus after retrying the session check | `8fe7849` | 265 |
+| **B7** repeated session errors announced once | `dce71f0` | 268 |
+| **B7** focus after retrying My Links | `d50b1fe` | 290 |
+| **B7** skip link and clearer focus outlines | `f8eb352` | 298 |
+| **B7** Refresh outline while loading | `4a25c91` | 299 |
+| **B8** documentation and closure | approved 2026-12-28; see `git log` for its commit | – |
+
+- **Where the counts come from:** B1–B4 and the first three B7 rows were measured on 2026-12-28 by running each commit's client with today's installed packages. The rest were recorded when each commit was made.
+- **The two reruns that did not pass:** at `037b6f3` a registration-form test failed; that commit is older than the flaky-test fix. At `3d61cb2` the dashboard test file failed waiting for its page to load. That looks like the open test-timing gap below, but the cause was not investigated.
+- **Checks at `4a25c91`** (2026-12-28): client lint ✅, typecheck ✅, build ✅, tests 299/299 ✅ in 6 files, in the default time zone and in `America/Los_Angeles`. Server typecheck ✅, unit 613/613 ✅.
+- **Server integration tests were not rerun for B8.** Last recorded run: 226/226 at `70e4c33`; server code is unchanged since.
+
+**B7 browser and accessibility check: complete** (2026-12-25 to 2026-12-28, Chrome and VoiceOver on a Mac, partly with simulated API responses).
+- Passed: the full journey, page protection after logout, 375 px, time zones, the skip link, focus after navigation and retries, and focus outlines of at least 3:1 contrast. External links open with no access back to the app.
+- Passed by hand (developer): clipboard copy, opening new tabs, choosing the period by keyboard, and 200% zoom on every page, including the home page.
+- The AppleScript permission used to control VoiceOver is turned off again.
+
+**Accepted limitations** (not passes, and not to be fixed or reopened)
+- **A8:** the small-link 365-day report takes a median of 72 ms, against a target of under 50 ms.
+- **F7:** at 375 px, 365 daily bars are very thin (about 0.67 px each). The data table shows the same numbers.
+- VoiceOver's automatic page reading repeats the heading of an error shown on first load: after about 9 seconds for a session error, 12 for a page load error.
+- VoiceOver doesn't speak the first click summary on the link page by itself.
+
+**Unverified**
+- VoiceOver: the field name after a wrong password and "Loading…" while a page downloads were not captured, in one attempt each. The UTC notice is not spoken automatically, but was read when the cursor reached it. Whether captured speech is clearly audible was not measured.
+- Safari, a physical phone, a production build in a browser, and focus outlines on a high-density screen.
+- Device and browser counts and the per-day link table compared with the database by hand.
+- Changing "Group by" with the arrow keys in the open menu. Typing the first letter works.
+- The README setup steps, from scratch with a new database.
+
+**Remaining test gaps**
+- A page-loading test can time out under heavy load: the two analytics pages are downloaded on demand and may take longer than the 1-second wait. Known, not fixed.
+- No test catches the redirect to login adding an extra browser-history entry.
+- The timing of the logout warning's announcement needs further thought.
+
+- Next: **Milestone 5** (AI link analysis with Google Gemini). It needs its own plan and approval. Pushing and merging the Milestone 4 branches also need approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -480,11 +533,13 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
 - `snapurl_dev` also has the T15 live-check account `t15-live-check@example.com` with 1 link (alias `t15-live`) and its 1 click (the browser-UA GET; the plain curl GET was not counted); the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the A6 live-check account `a6-live-check-1797919584@example.com`; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the A9 live-check account `a9-live-check-1798191473@example.com` with 1 link (alias `a9-demo-1798191473`) and its 1 click; the password was not kept; keep it for now (not to be deleted without approval)
+- `snapurl_dev` also has the A7 demo account `analytics-demo@example.com` with 8 `demo-*` links and 5,000 sample clicks; keep it for now (not to be deleted without approval)
+- `snapurl_dev` also has the M4B browser-check accounts `b3-browser-check-1798199900@example.com`, `b4-browser-check-1798201367@example.com`, `b5-browser-check-1798205019@example.com`, `b6-browser-check-1798208126@example.com` and `b7-browser-check-1798210116@example.com` (the last with link `us42jug`), and `pwtest-1797905020647@example.com`; keep them for now (not to be deleted without approval)
 - `snapurl_bench` (T16 and A8) held 14,637,375 click rows after A8 part 2 (1,232,503 after T16), kept so the benchmarks can be repeated; dropping it (`dropdb snapurl_bench`, permanent) is the developer's decision
 
 ## Local setup facts
 - PostgreSQL 18.6 at /Library/PostgreSQL/18 (port 5432); use its psql, not Homebrew's 14 client
-- Role `snapurl`; databases `snapurl_dev`, `snapurl_test`, `snapurl_bench` (T16 benchmark only, via `server/.env.bench`)
+- Role `snapurl`; databases `snapurl_dev`, `snapurl_test`, `snapurl_bench` (T16 and A8 benchmarks only, via `server/.env.bench`)
 - Backend port 5050 (5000 is taken by AirPlay); Vite on 5173 proxies /api
 
 ## Working rules

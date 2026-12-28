@@ -2,21 +2,21 @@
 
 SnapURL-AI is a full-stack URL shortening and link intelligence platform. The goal is a production-quality application where users can create short links, see how those links are used, and get AI-generated insight into the pages they point to.
 
-> **Status:** in development. Milestones 0–3 are complete: project foundation, database, authentication, and links with redirects and click recording. Milestone 4 (Analytics) is in progress: the analytics API works, and its frontend is not started; Milestones 5–7 (AI link analysis, public link profiles, deployment) are planned. See [Implementation status](#implementation-status) for what works now and what is planned.
+> **Status:** in development. Milestones 0–3 are complete: project foundation, database, authentication, and links with redirects and click recording. Milestone 4 (analytics with a React web app) is implemented, and its final documentation (task B8) is approved. One analytics speed target was missed and accepted as an exception. Milestones 5–7 (AI link analysis, public link profiles, deployment) are planned. See [Implementation status](#implementation-status) for what works now and what is planned.
 
 ## Technology stack
 
 | Area | Technology | Status |
 |---|---|---|
-| Frontend | React 19, Vite 8, TypeScript, Tailwind CSS v4 | In use |
+| Frontend | React 19, React Router 8, Vite 8, TypeScript, Tailwind CSS v4 | In use |
 | Backend | Node.js, Express 5, TypeScript | In use |
-| Testing | Vitest, Supertest | In use (backend) |
+| Testing | Vitest, Supertest (backend), Testing Library (frontend) | In use |
 | Linting | Oxlint | In use (frontend) |
 | Database | PostgreSQL 18 with Prisma 7 (`@prisma/adapter-pg`) | In use |
 | Validation | Zod | In use (environment variables and API requests) |
 | Authentication | JWT in httpOnly cookies | In use |
 | AI | Google Gemini API (server-side only) | Planned |
-| Charts | Recharts | Planned |
+| Charts | Recharts | In use |
 | Deployment | Vercel (client) and Railway (server), to be confirmed | Planned |
 
 ## Repository structure
@@ -25,7 +25,12 @@ SnapURL-AI is a full-stack URL shortening and link intelligence platform. The go
 SnapURL-AI/
 ├── client/                 React + Vite + TypeScript frontend
 │   ├── src/
-│   │   ├── App.tsx         Landing page with live API status indicator
+│   │   ├── analytics/      Analytics report, chart and breakdown lists
+│   │   ├── auth/           Session state, page protection, login/register form
+│   │   ├── links/          Create-link form and copy button
+│   │   ├── pages/          One component per page
+│   │   ├── api.ts          Every call to the backend
+│   │   ├── App.tsx         Routes
 │   │   ├── main.tsx        React entry point
 │   │   └── index.css       Tailwind CSS entry
 │   └── vite.config.ts      Vite config, including the /api dev proxy
@@ -212,6 +217,19 @@ In development, Vite forwards every request starting with `/api` to the backend 
 
 > **macOS note:** the backend uses port 5050 rather than 5000 because macOS AirPlay Receiver occupies port 5000. If 5050 is taken, the server exits with a clear error; set a different `PORT` in `server/.env` and update the proxy target in `client/vite.config.ts` to match.
 
+### Web app pages
+
+| Route | Page | Access |
+|---|---|---|
+| `/` | Landing page with live API status | Anyone |
+| `/login` | Log in | Logged out; otherwise goes to the dashboard |
+| `/register` | Create an account | Logged out; otherwise goes to the dashboard |
+| `/dashboard` | Analytics for the whole account | Logged in |
+| `/links` | My Links: create, copy and list links | Logged in |
+| `/links/:id/analytics` | Analytics for one link | Logged in |
+
+Any other address shows "Page not found". Editing, deleting and setting an expiry for a link work through the API only; the web app has no pages for them yet. See [client/README.md](client/README.md) for the client's structure and tests.
+
 ## Authentication
 
 The API uses email and password accounts with a session cookie. All routes live under `/api/auth`, take and return JSON, and never return the password hash.
@@ -383,6 +401,7 @@ Before each run, the integration setup applies any pending migrations to `snapur
 | `npm run build` | Type-check and build for production into `dist/` |
 | `npm run typecheck` | Type-check without emitting files |
 | `npm run lint` | Run Oxlint |
+| `npm test` | Run the Vitest tests once; no server or database needed |
 | `npm run preview` | Serve the production build locally |
 
 ## Implementation status
@@ -450,12 +469,19 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - A covering index on `clicks`, a larger click buffer and faster batch inserts.
 - Performance results in [docs/benchmarks.md](docs/benchmarks.md). One target was missed and accepted as an exception: a small link over 365 days took a median of 72 ms, against a target of under 50 ms.
 
+### Implemented (Milestone 4B: web app)
+
+- Registration, login and logout, with logged-in pages protected in the browser as well as on the server.
+- My Links: create a link, copy it, and page through existing links.
+- Analytics for the whole account and for one link: clicks over time, referrers, devices and browsers, with a choice of period and grouping.
+- Keyboard and screen-reader support: a skip link, focus that moves to the page heading, visible focus outlines and announced errors.
+- Checked in Chrome on a Mac. Safari and physical phones have not been tested. The accepted limitations are listed in [STATE.md](STATE.md).
+
 ### Planned milestones
 
 None of the following features exist yet.
 
-4. **Analytics frontend (Milestone 4B, next):** pages and charts with Recharts.
-5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
+5. **AI link analysis (next):** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
 6. **Public link profiles.**
 7. **Deployment:** Vercel and Railway (subject to verification).
 

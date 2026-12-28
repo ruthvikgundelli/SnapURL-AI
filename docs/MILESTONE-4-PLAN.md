@@ -2,6 +2,8 @@
 
 Written 2026-12-22 against `develop` at `3916f13`. **Revision 2, approved 2026-12-22**, with the A8 targets accepted and PR #1 left alone. This is the plan as approved; progress is tracked in `STATE.md`.
 
+**B8 documentation approved 2026-12-28.** The plan is kept as approved, with three corrections: the link analytics page route, the exception to "No migration", and the completed [final checklist](#final-verification-checklist).
+
 ## Context
 SnapURL-AI already records clicks (Milestone 3), but a link owner has no way to see them, and `client/` is one status page. Milestone 4 adds an analytics API and the smallest web app that makes it usable: register, log in, create links, see how they perform.
 
@@ -11,7 +13,7 @@ SnapURL-AI already records clicks (Milestone 3), but a link owner has no way to 
 3. Minimal frontend inside M4: M4A is the backend, M4B is the client.
 4. Live queries on `clicks`: no totals table, no cache.
 
-**Fixed limits:** no microservices, Redis, IP reading, unique visitors or country stats. The redirect, click buffer and database schema don't change. **No migration.**
+**Fixed limits:** no microservices, Redis, IP reading, unique visitors or country stats. The redirect, click buffer and database schema don't change. **No migration.** *Exception, approved during A8: one index migration and three click-recording changes. See the [final checklist](#final-verification-checklist).*
 
 ## Order at a glance
 | # | Task | Depends on | Size |
@@ -346,7 +348,7 @@ Checked and needing no change: `server/package.json` (no `engines`), `docs/bench
 | `/login`, `/register` | Forms | Logged-out only |
 | `/dashboard` | Account analytics | Logged in |
 | `/links` | My Links | Logged in |
-| `/links/:id` | One link's analytics | Logged in |
+| `/links/:id/analytics` | One link's analytics | Logged in |
 | anything else | "Page not found" | Public |
 
 Every first segment is already in `RESERVED_SEGMENTS`, so no short link can collide.
@@ -473,17 +475,22 @@ Custom date ranges, CSV export, live updates, per-row counts in My Links, link e
 6. **Database writes for A7 and A8** need your approval each time: a demo account in `snapurl_dev`, a million sample clicks and about 1.7 million load-test clicks in `snapurl_bench`.
 
 ## Final verification checklist
-- [ ] P0 is its own commit, and Cubot visits are counted.
-- [ ] Server check and client check pass, with real counts recorded.
-- [ ] No migration, no schema change, and no redirect or buffer change after P0.
-- [ ] Totals, series, referrers, devices and browsers agree.
-- [ ] Clock-change, midnight, Monday and month tests pass.
-- [ ] One user can't read another's analytics, by any id.
-- [ ] Short timezone names and offsets are refused; a zone PostgreSQL doesn't know gives 400, never 500.
-- [ ] Client tests run from `npm test`, and the Node range is the same everywhere it's stated.
-- [ ] A8: every run has at least 100,000 redirects, all three pairs are recorded, and targets are met or you've decided.
-- [ ] Full browser journey passes, including keyboard and 375 px.
-- [ ] Only approved packages added; `npm audit` reviewed.
-- [ ] README, policy, benchmarks and STATE.md match reality.
-- [ ] `frontend/`, `experiment/` and other local files untouched.
-- [ ] Nothing committed, pushed or merged without approval.
+Completed 2026-12-28 at `4a25c91`. A ticked item has recorded evidence. Two are unticked: one did not hold as written, and one is only partly verified. Details and what stays unverified: `STATE.md`.
+
+- [x] P0 is its own commit, and Cubot visits are counted. `2db3ccf`.
+- [x] Server check and client check pass, with real counts recorded. At `4a25c91`: client 299/299, server unit 613/613. Server integration 226/226 was last run at `70e4c33`; server code has not changed since.
+- [ ] No migration, no schema change, and no redirect or buffer change after P0. **Did not hold; exception approved during A8:**
+  - `bf75fda` added an index migration, `20261222080538_clicks_covering_index`, and limited stored referrers to 1,024 characters. No table or column changed.
+  - `7f5e605`, `a3c0abf` and `4909ffc` changed the click buffer and how it writes batches.
+  - `server/src/routes/redirect.ts` is unchanged since P0.
+- [x] Totals, series, referrers, devices and browsers agree. Covered by the server tests; device and browser counts shown in the web app were not compared with the database by hand.
+- [x] Clock-change, midnight, Monday and month tests pass.
+- [x] One user can't read another's analytics, by any id.
+- [x] Short timezone names and offsets are refused; a zone PostgreSQL doesn't know gives 400, never 500.
+- [x] Client tests run from `npm test`, and the Node range is the same everywhere it's stated.
+- [x] A8: every run has at least 100,000 redirects, all three pairs are recorded, and targets are met or you've decided. Runs had 454,111–530,388 redirects. **One target was missed, not passed:** the small link over 365 days took a median of 72 ms against under 50 ms. The developer accepted it on 2026-12-25 as an exception; the target is unchanged.
+- [x] Full browser journey passes, including keyboard and 375 px. Checked in Chrome on a Mac. At 375 px the 365 daily bars are very thin, an accepted limitation.
+- [ ] Only approved packages added; `npm audit` reviewed. **Audit only partly verified:** B5 reported 0 vulnerabilities on 2026-12-25, but the B1 and B2 audit figures were not recorded, and the audit was not rerun for B8. Packages: `react-is` was also added in B5, because Recharts requires it; it isn't in the package table above, but was shown and approved before the B5 commit.
+- [x] README, policy, benchmarks and STATE.md match reality. Checked against the code and Git history; the README setup steps were not rerun from scratch.
+- [x] `frontend/`, `experiment/` and other local files untouched.
+- [x] Nothing committed, pushed or merged without approval.
