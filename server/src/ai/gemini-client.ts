@@ -11,7 +11,8 @@ import {
 
 // The only file that knows Google's API. Written from the Interactions API v1
 // documentation (read 2026-12-28) and not yet confirmed by a real call.
-// Not connected to the app: real use waits for the open question about Google's terms.
+// The worker uses it only when GEMINI_API_KEY is set. Leave that unset until the open question
+// about Google's terms is resolved.
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1/interactions";
 const TIMEOUT_MS = 30_000;
 // Thinking tokens count towards this limit too.

@@ -25,12 +25,17 @@ Routes are defined in `src/App.tsx`.
 | `/register` | Create an account | Logged out; otherwise goes to the dashboard |
 | `/dashboard` | Analytics for the whole account | Logged in |
 | `/links` | My Links: create, copy and list links | Logged in |
-| `/links/:id/analytics` | Analytics for one link | Logged in |
+| `/links/:id/analytics` | Page analysis and analytics for one link | Logged in |
 | anything else | Page not found | Anyone |
 
 `RequireSession` protects the logged-in pages in the browser. The server still
 checks the session and link ownership on every request. The two analytics pages
 are downloaded only when opened, because Recharts is large.
+
+The "Page analysis" section loads separately from the analytics report, so one
+works when the other fails. While a job runs, it asks the server again every
+2 seconds and stops after 2 minutes. AI analysis is turned off for now, so it
+shows "AI analysis is not available."
 
 ## Structure
 
@@ -42,12 +47,12 @@ src/
 ├── PageHeading.tsx   Page headings that receive focus after navigation
 ├── Field.tsx         Labelled form field
 ├── api.ts            Every call to the server
-├── form-errors.ts    Form error messages
+├── form-errors.ts    Safe error messages and waiting times
 ├── index.css         Tailwind CSS entry
 ├── test-setup.ts     Setup shared by all tests
 ├── analytics/        Report, chart, breakdown lists and data loading
 ├── auth/             Session state, page protection and the login/register form
-├── links/            Create-link form and copy button
+├── links/            Create-link form, copy button and page analysis
 └── pages/            One component per page
 ```
 
@@ -65,7 +70,7 @@ TZ=America/Los_Angeles npm test
 
 A page-loading test can occasionally time out when the computer is busy. This
 and the other accepted limitations and unverified checks are listed under
-"Milestone 4B" in [STATE.md](../STATE.md).
+"Milestone 4B" and "Milestone 5 progress" in [STATE.md](../STATE.md).
 
 ## Talking to the API
 

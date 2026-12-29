@@ -2,7 +2,7 @@
 
 SnapURL-AI is a full-stack URL shortening and link intelligence platform. The goal is a production-quality application where users can create short links, see how those links are used, and get AI-generated insight into the pages they point to.
 
-> **Status:** in development. Milestones 0–3 are complete: project foundation, database, authentication, and links with redirects and click recording. Milestone 4 (analytics with a React web app) is implemented, and its final documentation (task B8) is approved. One analytics speed target was missed and accepted as an exception. Milestones 5–7 (AI link analysis, public link profiles, deployment) are planned. See [Implementation status](#implementation-status) for what works now and what is planned.
+> **Status:** in development. Milestones 0–4 are complete: project foundation, database, authentication, links with redirects and click recording, and analytics with a React web app. One analytics speed target was missed and accepted as an exception. Milestone 5 (AI link analysis) is built but turned off: it has never been run against the real Gemini service, and real use is on hold until it is clear that Google's terms allow it. Milestones 6–7 (public link profiles, deployment) are planned. See [Implementation status](#implementation-status) for what works now and what is planned.
 
 ## Technology stack
 
@@ -15,7 +15,7 @@ SnapURL-AI is a full-stack URL shortening and link intelligence platform. The go
 | Database | PostgreSQL 18 with Prisma 7 (`@prisma/adapter-pg`) | In use |
 | Validation | Zod | In use (environment variables and API requests) |
 | Authentication | JWT in httpOnly cookies | In use |
-| AI | Google Gemini API (server-side only) | Planned |
+| AI | Google Gemini API (server-side only) | Built, turned off; tested with simulated responses only |
 | Charts | Recharts | In use |
 | Deployment | Vercel (client) and Railway (server), to be confirmed | Planned |
 
@@ -27,7 +27,7 @@ SnapURL-AI/
 │   ├── src/
 │   │   ├── analytics/      Analytics report, chart and breakdown lists
 │   │   ├── auth/           Session state, page protection, login/register form
-│   │   ├── links/          Create-link form and copy button
+│   │   ├── links/          Create-link form, copy button and page analysis
 │   │   ├── pages/          One component per page
 │   │   ├── api.ts          Every call to the backend
 │   │   ├── App.tsx         Routes
@@ -36,11 +36,12 @@ SnapURL-AI/
 │   └── vite.config.ts      Vite config, including the /api dev proxy
 ├── server/                 Express + TypeScript backend
 │   ├── prisma/
-│   │   ├── schema.prisma   Data model: users, links, clicks
+│   │   ├── schema.prisma   Data model: users, links, clicks, AI analyses and usage counters
 │   │   └── migrations/     SQL migrations, committed to Git
 │   ├── src/
 │   │   ├── app.ts          Builds the Express app (mounts /api once, 404 and error handling)
 │   │   ├── index.ts        Validates the environment, starts the server, shuts down cleanly
+│   │   ├── ai/             Safe page fetching, text extraction, Gemini client, analysis jobs and worker
 │   │   ├── analytics/      Report queries, query validation, device and browser classifier
 │   │   ├── auth/           Passwords, session tokens and cookies, request schemas, auth service, requireAuth
 │   │   ├── clicks/         Click events and the bounded in-memory click buffer
@@ -151,8 +152,8 @@ Prisma reads the connection URL **only** from the file these scripts name (`.env
 
 ### Schema notes
 
-- The schema has three tables: `users`, `links` and `clicks` (see [Implementation status](#implementation-status)).
-- Four CHECK constraints (lowercase emails, non-negative `users.token_version`, lowercase short codes, two-letter uppercase country codes) live only in the migration SQL, because Prisma's schema language cannot express them. Prisma ignores them when comparing schemas, so it never proposes dropping them, but it also cannot tell you if they are missing.
+- The schema has five tables: `users`, `links`, `clicks`, `link_analyses` and `ai_usage_counters` (see [Implementation status](#implementation-status)).
+- Nine CHECK constraints (lowercase emails, non-negative `users.token_version`, lowercase short codes, two-letter uppercase country codes, and five that keep each `link_analyses` row consistent) live only in the migration SQL, because Prisma's schema language cannot express them. Prisma ignores them when comparing schemas, so it never proposes dropping them, but it also cannot tell you if they are missing.
 - Before committing a new migration, confirm the schema and the development database agree. This command changes nothing; an empty migration (exit code 0) means no drift:
 
   ```bash
@@ -177,7 +178,11 @@ The server validates these at startup from `server/.env` (template: `server/.env
 | `CLICK_FLUSH_INTERVAL_MS` | no | `1000` | How often buffered clicks are written |
 | `CLICK_FLUSH_MAX_BATCH` | no | `500` | Most clicks written in one insert; a full batch is written at once |
 | `CLICK_FLUSH_MAX_ATTEMPTS` | no | `3` | Failed write attempts before a batch of clicks is dropped |
-| `SHUTDOWN_TIMEOUT_MS` | no | `10000` | One deadline for finishing requests, writing buffered clicks and disconnecting on shutdown |
+| `SHUTDOWN_TIMEOUT_MS` | no | `10000` | One deadline for finishing requests, writing buffered clicks, stopping AI work and disconnecting on shutdown |
+| `GEMINI_API_KEY` | no | none | Turns AI analysis on. **Leave it unset for now**: see [Page analysis (AI)](#page-analysis-ai) |
+| `GEMINI_MODEL` | no | `gemini-3.5-flash-lite` | The Gemini model to use |
+| `AI_DAILY_LIMIT_TOTAL` | no | `200` | Gemini calls per UTC day for the whole app, retries included. Limits calls, not cost |
+| `AI_DAILY_LIMIT_PER_USER` | no | `10` | Accepted analysis requests per user per UTC day |
 
 The numeric settings must be positive whole numbers. The root `.env.example` also lists variables planned for later milestones.
 
@@ -226,7 +231,7 @@ In development, Vite forwards every request starting with `/api` to the backend 
 | `/register` | Create an account | Logged out; otherwise goes to the dashboard |
 | `/dashboard` | Analytics for the whole account | Logged in |
 | `/links` | My Links: create, copy and list links | Logged in |
-| `/links/:id/analytics` | Analytics for one link | Logged in |
+| `/links/:id/analytics` | Page analysis and analytics for one link | Logged in |
 
 Any other address shows "Page not found". Editing, deleting and setting an expiry for a link work through the API only; the web app has no pages for them yet. See [client/README.md](client/README.md) for the client's structure and tests.
 
@@ -364,6 +369,31 @@ For one link, replace `<link-id>` with the `id` returned when you created it:
 curl -i -b /tmp/snapurl-session.jar 'http://localhost:5050/api/analytics/links/<link-id>?timeZone=Asia/Kolkata&days=7&interval=week'
 ```
 
+## Page analysis (AI)
+
+A link's owner can ask for a short AI description of the page the link points to: a summary, a category and up to 5 topics.
+
+> **Turned off for now.** Without `GEMINI_API_KEY`, the web app shows "AI analysis is not available." and the server makes no Gemini calls. Leave the key unset: it is not yet clear that Google's terms allow this product, so real calls are on hold. The feature has been tested with simulated Gemini responses only.
+
+Both endpoints need the session cookie, and `POST` also needs the `Origin` header described in [Authentication](#authentication) (otherwise `403`).
+
+| Endpoint | Request | Success | Expected failures |
+|---|---|---|---|
+| `GET /api/links/:id/analysis` | none | `200` `{ "enabled", "analysis" }` | `404` `"Link not found"` |
+| `POST /api/links/:id/analysis` | no body, or `{}` | `202` with the same fields | `400` invalid body, `404` `"Link not found"`, `429` over a limit, `503` `"Analysis is not available right now"` |
+
+- **`enabled`** is `false` when AI is turned off. **`analysis`** is `null` until the owner has asked for one.
+- **`analysis.job`** is the latest request: `{ "status", "errorCode", "requestedAt", "url", "isCurrent" }`. `status` is `queued`, `running`, `succeeded` or `failed`.
+- **`analysis.result`** is the latest successful result, or `null`: `{ "summary", "category", "topics", "analysedAt", "url", "isCurrent" }`. A later failure doesn't remove it.
+- **`isCurrent`** is `false` when the link's destination has changed since.
+- **Error codes:** `page_unreachable`, `page_refused`, `page_unsupported`, `content_blocked`, `ai_unavailable`, `daily_limit` and `interrupted`.
+- **Limits:** 5 `POST` requests per user per minute, and `AI_DAILY_LIMIT_PER_USER` accepted requests per UTC day. Both answer `429` with `Retry-After`. Asking again while a job is queued or running returns that job and doesn't use the daily limit.
+- **`503`** means AI is turned off, the app's daily limit is reached, or too many jobs are waiting.
+
+**How it works:** `POST` only saves a job in PostgreSQL. A background worker in the same server process fetches the page, extracts its text, sends the text to Gemini and saves the checked result. Creating links and following them never wait for it.
+
+**Safety:** the server only fetches pages from public IP addresses, checks every redirect again, and limits time and size. Page text and AI output are treated as untrusted, and the web app shows results as plain text.
+
 ## Available scripts
 
 **`server/`**
@@ -385,7 +415,7 @@ curl -i -b /tmp/snapurl-session.jar 'http://localhost:5050/api/analytics/links/<
 | `npm run bench:analytics:seed` | Add the same sample account with 1,000,000 clicks to `snapurl_bench` (`.env.bench`) |
 | `npm run bench:analytics -- <time\|load>` | Measure report speed against a server running on `snapurl_bench`; see [docs/benchmarks.md](docs/benchmarks.md) |
 
-**Integration test safety.** Integration tests empty the `users`, `links` and `clicks` tables before every test, so they only ever run against `snapurl_test`:
+**Integration test safety.** Integration tests empty all the application's tables (users, links, clicks and AI data) before every test, so they only ever run against `snapurl_test`:
 
 - the test database URL comes only from `server/.env.test`, never from your shell;
 - the run stops before connecting if `.env.test` is missing, does not set `NODE_ENV=test`, names a database other than exactly `snapurl_test`, or points at the same database as `.env`;
@@ -477,12 +507,20 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - Keyboard and screen-reader support: a skip link, focus that moves to the page heading, visible focus outlines and announced errors.
 - Checked in Chrome on a Mac. Safari and physical phones have not been tested. The accepted limitations are listed in [STATE.md](STATE.md).
 
+### Implemented, turned off (Milestone 5: AI link analysis)
+
+- Page analysis on request, described in [Page analysis (AI)](#page-analysis-ai), with its section on the link page.
+- A page fetcher that refuses private and special-purpose addresses, and a streaming HTML text extractor (`htmlparser2`).
+- A job queue in PostgreSQL with retries, crash recovery and daily limits; no extra service is needed.
+- A migration adding `link_analyses` (one job and its latest result per link) and `ai_usage_counters` (daily use).
+- Unit, integration and client tests with simulated pages and Gemini responses. The web app was also checked in Chrome against the real backend with AI turned off.
+- **Not done:** any real Gemini call. What is still unverified is listed in [STATE.md](STATE.md).
+
 ### Planned milestones
 
 None of the following features exist yet.
 
-5. **AI link analysis (next):** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
-6. **Public link profiles.**
+6. **Public link profiles (next).**
 7. **Deployment:** Vercel and Railway (subject to verification).
 
 Other ideas from earlier planning, such as QR code generation and geo-location tracking, are not yet scheduled.

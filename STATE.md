@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-28 · Branch: `feature/analytics-frontend` (local, not pushed), from `feature/analytics` at `a3860d5` · HEAD before the B8 documentation commit: `4a25c91` · `develop` and `origin/develop` are both at `3916f13`
+Last updated: 2026-12-30 · Branch: `feature/ai-analysis` (local, not pushed), from `feature/analytics-frontend` at `ec35d50` · HEAD before the C11 documentation commit: `b14319e` · `develop` and the local copy of `origin/develop` are both at `3916f13`
 
 ## Milestones
 | # | Milestone | Status |
@@ -9,9 +9,10 @@ Last updated: 2026-12-28 · Branch: `feature/analytics-frontend` (local, not pus
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
-| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **Implementation complete** (2026-12-28), local and not pushed: M4A (P0, A1–A9) and M4B (B1–B7), with one accepted A8 exception (small-link 365-day target missed). Plan: `docs/MILESTONE-4-PLAN.md`. B8 documentation approved 2026-12-28 |
-| 5 | AI link analysis | **Next**, not started; needs a plan and approval |
-| 6–7 | Profiles, deployment | Planned |
+| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **Done** (2026-12-28), local and not pushed: M4A (P0, A1–A9) and M4B (B1–B8, closed in `ec35d50`), with one accepted A8 exception (small-link 365-day target missed, not passed). Plan: `docs/MILESTONE-4-PLAN.md` |
+| 5 | AI link analysis | **Built, with AI turned off** (2026-12-30), local and not pushed: C1–C9 done; C10 done except its live Gemini check, which is **on hold** until the question about Google's terms is resolved; C11 (this documentation) in review |
+| 6 | Public link profiles | **Next**, not started; needs a plan and approval |
+| 7 | Deployment | Planned |
 
 ## Milestone 1 verification
 
@@ -469,7 +470,7 @@ Branch `feature/analytics-frontend`, local and not pushed. No server code change
 | **B7** focus after retrying My Links | `d50b1fe` | 290 |
 | **B7** skip link and clearer focus outlines | `f8eb352` | 298 |
 | **B7** Refresh outline while loading | `4a25c91` | 299 |
-| **B8** documentation and closure | approved 2026-12-28; see `git log` for its commit | – |
+| **B8** documentation and closure | `ec35d50` | – |
 
 - **Where the counts come from:** B1–B4 and the first three B7 rows were measured on 2026-12-28 by running each commit's client with today's installed packages. The rest were recorded when each commit was made.
 - **The two reruns that did not pass:** at `037b6f3` a registration-form test failed; that commit is older than the flaky-test fix. At `3d61cb2` the dashboard test file failed waiting for its page to load. That looks like the open test-timing gap below, but the cause was not investigated.
@@ -499,7 +500,63 @@ Branch `feature/analytics-frontend`, local and not pushed. No server code change
 - No test catches the redirect to login adding an extra browser-history entry.
 - The timing of the logout warning's announcement needs further thought.
 
-- Next: **Milestone 5** (AI link analysis with Google Gemini). It needs its own plan and approval. Pushing and merging the Milestone 4 branches also need approval.
+- **Milestone 4 is closed locally** (`ec35d50`). Pushing and merging its branches need approval.
+
+## Milestone 5 progress
+Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage, install, migration, commit, push and real Gemini call needs its own approval.
+
+- Decisions (approved): analysis only when the owner asks; a summary, a category and topics; PostgreSQL is the job queue; 10 requests per user and 200 Gemini calls in total per UTC day; Gemini's free tier for local work and paid before launch.
+- **Gemini is turned off.** Without `GEMINI_API_KEY` the server creates no worker and makes no Gemini calls. No key has been set and **no real Gemini request has ever been made**.
+- `server/src/routes/redirect.ts` was not changed in this milestone, and redirects don't use the AI code.
+
+| Stage | Commit | Unit | Integration | Client |
+|---|---|---|---|---|
+| **C1** public IP address check | `964d2f3` | 777 | – | 299 |
+| **C2** safe page fetcher | `2b25a6a` | 939 | – | – |
+| **C3** page text extraction (adds `htmlparser2` 12.0.0) | `96d595e` | 1,082 | 226 | – |
+| **C4** Gemini client, tested with simulated responses only | `81c1983` | 1,181 | 226 | 299 |
+| **C5** migration `20261229064226_add_link_analyses` | `bbd5a74` | 1,181 | 268 | 299 |
+| **C6** analysis service, jobs and daily limits | `a30adea` | 1,181 | 334 | 299 |
+| **C7** background worker, startup and shutdown | `7b30931` | 1,190 | 417 | 299 |
+| **C8** `GET` and `POST /api/links/:id/analysis` | `3bb0cf0` | 1,196 | 470 | 299 |
+| **C9** "Page analysis" on the link page | `b14319e` | – | – | 381 |
+
+- **The counts** are the tests that passed when each stage was finished; "–" means that suite was not recorded for that stage. Integration tests ran on `snapurl_test` only.
+
+**C9 (frontend), 2026-12-30.** Client only; no server or API change and no new dependency.
+- The section loads the link by itself, so it works even when the analytics report fails.
+- Typecheck ✅, lint ✅, build ✅, 381/381 tests ✅ (82 new; no existing expectation changed). 28 of 28 deliberate breaks were caught.
+- Checked in Chrome 159 with a **simulated API**: 11 situations, polling, the two-minute stop, both `429` messages, keyboard use and focus, and 320 to 1280 px.
+- One fix came after that check and is covered by an automated test only: "Analysis finished." is now announced when the job is already finished at the first read.
+
+**C10 (development database and real backend), 2026-12-30**
+- A backup of `snapurl_dev` was made and its contents checked first. It is kept outside the repository. Restoring it was not tried.
+- `prisma migrate deploy` applied the two migrations that were pending on `snapurl_dev`: `20261222080538_clicks_covering_index` (Milestone 4) and `20261229064226_add_link_analyses`. All 5 migrations are now applied, with no difference from `schema.prisma`.
+- The 22 users, 1,090 links and 5,065 clicks were identical before and after, by content checksum.
+- **Real backend with Gemini off: passed.** `npm run dev` on `snapurl_dev`, in Chrome 159 with the demo account: the page showed "AI analysis is not available." with no button; `GET` returned `enabled: false`; `POST` returned `503`; analytics worked, and its totals matched the database for the link and account compared. The server log had no errors and no data changed.
+- **On hold:** the live check with real Gemini calls.
+
+**Gemini's terms: unresolved.** The Gemini API Additional Terms contain "not for consumer use" wording, and it is unclear whether a public product built on the API is allowed. Until Google gives a clear answer, the terms change, or the developer chooses another provider: no API key, no real calls and no public access to the feature. Paying for the API does not settle it by itself.
+
+**Known limitations**
+- The summary can be wrong, and a page can influence its own summary. It is shown as plain text with "AI-generated, may be wrong".
+- Pages that need JavaScript to show their text, and pages sent compressed, can't be analysed.
+- A failed analysis still uses one of the user's 10 for the day. Automatic retries don't.
+- The global limit caps the number of Gemini calls, not the cost.
+- Reading a page's text targets 50 ms, but the worst case measured was 58.5 ms, on a hostile 512 KB page (C3). Redirects can wait for that long.
+- If the server crashes during a job, the same Gemini call can be made again (at most 3 attempts per request).
+- If AI is turned off while the page's button has focus, the button disappears and focus is lost.
+- `server/src/ai/page-text.ts` overrides two internal `htmlparser2` methods, so check it before changing that package's version.
+
+**Unverified**
+- Everything that needs a real Gemini call: Google's actual behaviour, the quality of the results, token use and cost.
+- The worker running in the real server. `index.ts` has only been run with AI off; the worker itself is covered by integration tests.
+- Fetching real pages from the Internet. Tests use local servers.
+- "Analysing…", results and failures against the real backend (seen only with the simulated API).
+- VoiceOver on the new section, Safari and a physical phone.
+- The C10 check left out short-link redirects and logout, because both write to the database.
+
+- **Next:** review and commit C11. Then the developer decides about pushing and merging, resolving the question about Gemini's terms, and planning **Milestone 6** (public link profiles). Each needs its own approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -519,6 +576,10 @@ Branch `feature/analytics-frontend`, local and not pushed. No server code change
 - ~~README documentation gaps: no environment-variable table, `PUBLIC_BASE_URL` (T4) and `LINK_CREATE_LIMIT_PER_MINUTE` (T5) undocumented, and the endpoint table lacks `POST /api/links` (with its 429) and `GET /api/links` (with its query parameters and cursor) and `GET`/`PATCH`/`DELETE /api/links/:id` (with alias reuse after delete), and the public `GET /:code` redirect (302, its 404 body, reserved paths falling through): Milestone 3 T13 (docs closure)~~: done in Milestone 3 T13 (`ac74d6a`)
 - Rate-limit counts are per process (reset on restart, not shared): evaluate a shared store if more than one server instance is deployed: Milestone 7
 - Deployment topology and the session cookie (Revision 3's D16): different origins are not necessarily different sites, but the default Vercel (`*.vercel.app`) and Railway (`*.up.railway.app`) domains are separate sites, so calls from the client to the API would be cross-site and the `SameSite=Lax` session cookie would not be sent. `APP_ORIGIN` must also be the client's origin. Plan same-site serving (for example the client and API on subdomains of one custom domain, or the API behind the client's domain), or else revisit the cookie and CSRF settings: Milestone 7
+- Before AI analysis is offered to the public (Milestone 7): Gemini's terms question resolved in writing; paid tier with API logging off; spending caps set on Google's side; age and business-use terms met and a privacy policy published; Google's Prohibited Use Policy that applies from 2027-01-05 read; the project's real rate limits compared with ours
+- AI page fetching (Milestone 7): compare `server/src/ai/address-registries.ts` with IANA's current lists, and check whether the hosting provider has internal services on public-looking addresses
+- AI worker (Milestone 7): 2 jobs at once and the 5-per-minute request limit are per server process; review them if more than one instance is deployed
+- AI summaries on public profiles: review the risk of a page influencing its own summary again before showing them to visitors (Milestone 6)
 
 ## Optional cleanup (not blockers)
 - `snapurl_dev` has one throwaway account from the Task 5 curl checks, `demo-1797375687@example.com`; delete it if you want a clean dev database
