@@ -17,10 +17,11 @@ datasource db {
 // Table and column names are snake_case in PostgreSQL (@map / @@map) and
 // camelCase in TypeScript. IDs are time-ordered UUIDv7 values created by Prisma.
 //
-// Nine CHECK constraints are NOT expressible here and live only in the
+// Eleven CHECK constraints are NOT expressible here and live only in the
 // migration SQL: lowercase users.email, non-negative users.token_version,
-// lowercase links.short_code, clicks.country as two uppercase letters, and
-// five on link_analyses (see its add_link_analyses migration).
+// lowercase links.short_code, clicks.country as two uppercase letters,
+// five on link_analyses (see its add_link_analyses migration), and two on
+// profiles (see its add_profiles migration).
 
 model User {
   id           String   @id @default(uuid(7)) @db.Uuid
@@ -32,29 +33,51 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   links        Link[]
+  profile      Profile?
 
   @@map("users")
 }
 
 model Link {
-  id          String        @id @default(uuid(7)) @db.Uuid
-  userId      String        @map("user_id") @db.Uuid
+  id           String        @id @default(uuid(7)) @db.Uuid
+  userId       String        @map("user_id") @db.Uuid
   // Random codes and custom aliases share this column; stored lowercase.
-  shortCode   String        @unique @map("short_code") @db.VarChar(64)
-  originalUrl String        @map("original_url")
+  shortCode    String        @unique @map("short_code") @db.VarChar(64)
+  originalUrl  String        @map("original_url")
   // Null means the link never expires.
-  expiresAt   DateTime?     @map("expires_at") @db.Timestamptz(6)
+  expiresAt    DateTime?     @map("expires_at") @db.Timestamptz(6)
+  // Shown on the owner's profile under this title; null means not shown.
+  profileTitle String?       @map("profile_title") @db.VarChar(80)
   // Millisecond precision, matching JavaScript Date, so a list cursor built
   // from a returned createdAt compares exactly with the stored value.
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  clicks      Click[]
-  analysis    LinkAnalysis?
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clicks       Click[]
+  analysis     LinkAnalysis?
 
   // Serves the owner's link list (newest first) and user lookups.
   @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("links")
+}
+
+// The owner's public page. Kept apart from users, so that public queries never
+// read the table with the email address and password hash.
+model Profile {
+  userId            String   @id @map("user_id") @db.Uuid
+  // Stored lowercase; same shape as a short code.
+  username          String   @unique @db.VarChar(32)
+  // At most 3 earlier usernames, oldest first. They stay reserved for this user.
+  previousUsernames String[] @default([]) @map("previous_usernames")
+  // users.name is never published; this one is written to be public.
+  displayName       String?  @map("display_name") @db.VarChar(50)
+  bio               String?  @db.VarChar(300)
+  isPublic          Boolean  @default(false) @map("is_public")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
 }
 
 // Privacy-light click record: no IP address column, by design.

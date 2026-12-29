@@ -35,7 +35,7 @@ describe("resetDatabase", () => {
     );
   });
 
-  it("truncates exactly the five app tables and never the migrations table", async () => {
+  it("truncates exactly the six app tables and never the migrations table", async () => {
     const { prisma, executeRaw } = fakePrisma("snapurl_test");
 
     await resetDatabase(prisma);
@@ -47,6 +47,7 @@ describe("resetDatabase", () => {
       '"clicks"',
       '"link_analyses"',
       '"links"',
+      '"profiles"',
       '"users"',
     ]);
     expect(sql).not.toContain("_prisma_migrations");

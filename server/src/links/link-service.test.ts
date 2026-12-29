@@ -17,6 +17,7 @@ const storedLink = (shortCode: string) => ({
   shortCode,
   originalUrl: URL_INPUT,
   expiresAt: null,
+  profileTitle: null,
   createdAt: new Date("2026-12-16T10:00:00.000Z"),
   updatedAt: new Date("2026-12-16T10:00:00.000Z"),
 });

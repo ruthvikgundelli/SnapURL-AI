@@ -3,6 +3,7 @@ import { getTestPrisma, resetDatabase } from "../../test/test-db.js";
 import type { Request } from "express";
 import { toClickEvent } from "../clicks/click-event.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
+import { SHORT_CODE_PATTERN } from "../links/short-code.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MISSING_USER_ID = "0190d6f6-0000-7000-8000-000000000000";
@@ -189,6 +190,204 @@ describe("database schema", () => {
         },
       ]);
     });
+
+    it("is not on the profile until it has a title, which holds 80 characters", async () => {
+      const { id: userId } = await createUser();
+      const { id, profileTitle } = await createLink(userId);
+      expect(profileTitle).toBeNull();
+
+      const setTitle = (length: number) =>
+        prisma.link.update({ where: { id }, data: { profileTitle: "t".repeat(length) } });
+      expect((await setTitle(80)).profileTitle).toHaveLength(80);
+      await expectPrismaError(setTitle(81), "P2000");
+    });
+  });
+
+  describe("profiles", () => {
+    const createProfile = async (data: { username?: string; displayName?: string; bio?: string } = {}) => {
+      const { id } = await createUser();
+      return prisma.profile.create({ data: { userId: id, username: "dave", ...data } });
+    };
+
+    it("is private, with no display name or bio, unless the owner says otherwise", async () => {
+      const profile = await createProfile();
+      expect(profile).toMatchObject({ username: "dave", isPublic: false, displayName: null, bio: null });
+      expect(profile.createdAt).toBeInstanceOf(Date);
+      expect(profile.updatedAt).toBeInstanceOf(Date);
+    });
+
+    it("allows one profile per user (primary key, P2002)", async () => {
+      const { userId } = await createProfile();
+      await expectPrismaError(prisma.profile.create({ data: { userId, username: "erin" } }), "P2002");
+    });
+
+    it("rejects a username another profile uses (unique, P2002)", async () => {
+      await createProfile();
+      const other = await createUser("bob@example.com");
+      await expectPrismaError(prisma.profile.create({ data: { userId: other.id, username: "dave" } }), "P2002");
+    });
+
+    it("rejects a profile whose user does not exist (foreign key, P2003)", async () => {
+      await expectPrismaError(
+        prisma.profile.create({ data: { userId: MISSING_USER_ID, username: "dave" } }),
+        "P2003",
+        "profiles_user_id_fkey",
+      );
+    });
+
+    it("is deleted with its user", async () => {
+      const { userId } = await createProfile();
+      await prisma.user.delete({ where: { id: userId } });
+      expect(await prisma.profile.count()).toBe(0);
+    });
+
+    it.each(["abc", "a".repeat(32), "a--b", "007"])("accepts the username %s", async (username) => {
+      expect((await createProfile({ username })).username).toBe(username);
+    });
+
+    it.each(["Alice", "ab", "-alice", "alice-", "al ice", "al_ice", "álice", "", "alice\n"])(
+      "rejects the username %j (CHECK profiles_username_format_chk)",
+      async (username) => {
+        expect(SHORT_CODE_PATTERN.test(username)).toBe(false); // the code and the database agree
+        await expectPrismaError(createProfile({ username }), "P2039", "profiles_username_format_chk");
+      },
+    );
+
+    it("holds a 50-character display name and a 300-character bio, and nothing longer", async () => {
+      const profile = await createProfile({ displayName: "n".repeat(50), bio: "b".repeat(300) });
+      const update = (data: object) => prisma.profile.update({ where: { userId: profile.userId }, data });
+      await expectPrismaError(update({ displayName: "n".repeat(51) }), "P2000");
+      await expectPrismaError(update({ bio: "b".repeat(301) }), "P2000");
+    });
+
+    describe("previous_usernames (CHECK profiles_previous_usernames_chk)", () => {
+      const LONGEST = "a".repeat(32);
+
+      const ACCEPTED: [string, string[]][] = [
+        ["an empty list", []],
+        ["one name", ["alice"]],
+        ["two names", ["alice", "bob"]],
+        ["three names", ["alice", "bob", "charlie"]],
+        ["the shortest and longest names", ["abc", LONGEST]],
+        ["digits and inner hyphens", ["1a2", "a--b", "007"]],
+        ["the name null, which is not NULL", ["null"]],
+        ["names that only contain the current one", ["dave1", "a-dave"]],
+      ];
+
+      const INVALID = [
+        "Alice", "ab", "a".repeat(33), "-alice", "alice-", "al ice", " alice", "al_ice", "álice", "аlice", // the last starts with a Cyrillic а
+        "", "alice\n", "\nalice", "bob\nalice",
+      ];
+
+      const REFUSED: [string, string | null][] = [
+        // NULL
+        ["a NULL list", null],
+        ["only NULL", "{NULL}"],
+        ["three NULLs", "{NULL,NULL,NULL}"],
+        ["NULL first", "{NULL,alice}"],
+        ["NULL in the middle", "{alice,NULL,bob}"],
+        ["NULL last", "{alice,bob,NULL}"],
+        ["NULL in 4th place", "{alice,bob,charlie,NULL}"],
+        // limit
+        ["four names", "{alice,bob,charlie,erin}"],
+        ["five names", "{alice,bob,charlie,erin,frank}"],
+        // duplicates
+        ["a duplicate in a list of two", "{alice,alice}"],
+        ["a duplicate at 1 and 2", "{alice,alice,bob}"],
+        ["a duplicate at 1 and 3", "{alice,bob,alice}"],
+        ["a duplicate at 2 and 3", "{alice,bob,bob}"],
+        ["the same name three times", "{alice,alice,alice}"],
+        // the current name, dave
+        ["the current name alone", "{dave}"],
+        ["the current name last of two", "{alice,dave}"],
+        ["the current name at 1", "{dave,alice,bob}"],
+        ["the current name at 2", "{alice,dave,bob}"],
+        ["the current name at 3", "{alice,bob,dave}"],
+        // more than one dimension
+        ["1 x 1", "{{alice}}"],
+        ["1 x 2", "{{alice,bob}}"],
+        ["1 x 3", "{{alice,bob,charlie}}"],
+        ["2 x 1", "{{alice},{bob}}"],
+        ["3 x 1", "{{alice},{bob},{charlie}}"],
+        ["2 x 2", "{{alice,bob},{charlie,erin}}"],
+        ["1 x 1 with an invalid name", "{{BAD}}"],
+        ["1 x 1 with NULL", "{{NULL}}"],
+        ["1 x 1 x 1", "{{{alice}}}"],
+        ["six dimensions", "{{{{{{alice}}}}}}"],
+        ["two dimensions, first starting at 2", "[2:2][1:1]={{alice}}"],
+        ["two dimensions, second starting at 2", "[1:1][2:2]={{alice}}"],
+        // one dimension, not starting at 1
+        ["starting at -1", "[-1:1]={BAD,bob,alice}"],
+        ["starting at 0", "[0:1]={alice,bob}"],
+        ["starting at 0, three names", "[0:2]={BAD,alice,bob}"],
+        ["starting at 2, one name", "[2:2]={alice}"],
+        ["starting at 2, two names", "[2:3]={alice,bob}"],
+        ["starting at 2, an invalid name in 4th place", "[2:4]={alice,bob,BAD}"],
+        ["starting at 3", "[3:3]={alice}"],
+        ["starting at 5", "[5:5]={BAD}"],
+      ];
+
+      const EMPTY = ["{}", "{{}}"]; // PostgreSQL stores both as an empty list
+
+      // The list is a string[] or a PostgreSQL array literal, e.g. "[2:3]={alice,bob}".
+      const insert = async (list: string | string[] | null) => {
+        const { id } = await createUser();
+        await prisma.$executeRaw`
+          INSERT INTO profiles (user_id, username, previous_usernames, updated_at)
+          VALUES (${id}::uuid, 'dave', ${list}::text[], now())`;
+        return prisma.profile.findUniqueOrThrow({ where: { userId: id } });
+      };
+      const expectRefused = async (list: string | string[] | null) => {
+        await expect(insert(list)).rejects.toThrow("profiles_previous_usernames_chk");
+        expect(await prisma.profile.count()).toBe(0);
+      };
+
+      it("starts as an empty list when none is given", async () => {
+        const { id } = await createUser();
+        const profile = await prisma.profile.create({ data: { userId: id, username: "dave" } });
+        expect(profile.previousUsernames).toEqual([]);
+      });
+
+      it.each(EMPTY)("accepts %s as an empty list", async (list) => {
+        expect((await insert(list)).previousUsernames).toEqual([]);
+      });
+
+      it.each(ACCEPTED)("accepts %s", async (_name, list) => {
+        expect((await insert(list)).previousUsernames).toEqual(list);
+      });
+
+      it.each(INVALID.flatMap((name) => [1, 2, 3].map((position) => ({ name, position }))))(
+        "refuses $name at position $position",
+        async ({ name, position }) => {
+          expect(SHORT_CODE_PATTERN.test(name)).toBe(false); // the code and the database agree
+          await expectRefused(["bob", "charlie", "erin"].with(position - 1, name));
+        },
+      );
+
+      it.each(INVALID)("refuses %j as the only name", (name) => expectRefused([name]));
+
+      it.each(REFUSED)("refuses %s", (_name, list) => expectRefused(list));
+
+      it("refuses making an old name current while it is still in the list", async () => {
+        const { userId } = await insert(["alice"]);
+        const change = prisma.$executeRaw`UPDATE profiles SET username = 'alice' WHERE user_id = ${userId}::uuid`;
+        await expect(change).rejects.toThrow("profiles_previous_usernames_chk");
+      });
+
+      it("refuses changing a valid list into a nested one", async () => {
+        const { userId } = await insert(["alice"]);
+        const change = prisma.$executeRaw`UPDATE profiles SET previous_usernames = '{{alice}}' WHERE user_id = ${userId}::uuid`;
+        await expect(change).rejects.toThrow("profiles_previous_usernames_chk");
+      });
+
+      it("accepts swapping the current and an old name in one update", async () => {
+        const { userId } = await insert(["alice"]);
+        await prisma.$executeRaw`
+          UPDATE profiles SET username = 'alice', previous_usernames = '{dave}' WHERE user_id = ${userId}::uuid`;
+        const { username, previousUsernames } = await prisma.profile.findUniqueOrThrow({ where: { userId } });
+        expect({ username, previousUsernames }).toEqual({ username: "alice", previousUsernames: ["dave"] });
+      });
+    });
   });
 
   it("keeps every hand-written CHECK constraint", async () => {
@@ -204,6 +403,8 @@ describe("database schema", () => {
       "link_analyses_status_chk",
       "link_analyses_succeeded_has_result_chk",
       "links_short_code_lowercase_chk",
+      "profiles_previous_usernames_chk",
+      "profiles_username_format_chk",
       "users_email_lowercase_chk",
       "users_token_version_nonnegative_chk",
     ]);
