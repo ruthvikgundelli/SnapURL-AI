@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-30 · Branch: `feature/ai-analysis` (local, not pushed), from `feature/analytics-frontend` at `ec35d50` · HEAD before the C11 documentation commit: `b14319e` · `develop` and the local copy of `origin/develop` are both at `3916f13`
+Last updated: 2026-12-30 · Branch: `feature/ai-analysis`, from `feature/analytics-frontend` at `ec35d50` · Pushed to `origin/feature/ai-analysis` at `532cc91` (2026-12-30): 46 commits ahead of `develop`, with no pull request and not merged · `develop` and `origin/develop` are both at `3916f13`
 
 ## Milestones
 | # | Milestone | Status |
@@ -9,8 +9,8 @@ Last updated: 2026-12-30 · Branch: `feature/ai-analysis` (local, not pushed), f
 | 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
 | 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
-| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **Done** (2026-12-28), local and not pushed: M4A (P0, A1–A9) and M4B (B1–B8, closed in `ec35d50`), with one accepted A8 exception (small-link 365-day target missed, not passed). Plan: `docs/MILESTONE-4-PLAN.md` |
-| 5 | AI link analysis | **Built, with AI turned off** (2026-12-30), local and not pushed: C1–C9 done; C10 done except its live Gemini check, which is **on hold** until the question about Google's terms is resolved; C11 (this documentation) in review |
+| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **Done** (2026-12-28), pushed with `feature/ai-analysis`, not merged: M4A (P0, A1–A9) and M4B (B1–B8, closed in `ec35d50`), with one accepted A8 exception (small-link 365-day target missed, not passed). Plan: `docs/MILESTONE-4-PLAN.md` |
+| 5 | AI link analysis | **Built, with AI turned off** (2026-12-30), pushed with `feature/ai-analysis`, not merged: C1–C9 and C11 done; C10 done except its live Gemini check, which is **on hold** until the question about Google's terms is resolved |
 | 6 | Public link profiles | **Next**, not started; needs a plan and approval |
 | 7 | Deployment | Planned |
 
@@ -428,9 +428,9 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
   - `bot` became `(?<!cu)bot` in `BOT_PATTERN`, its test and `docs/analytics-policy.md`. Earlier Cubot visits were never stored, so they can't be recovered.
   - Baseline at `3916f13`: typecheck ✅, build ✅, unit 504/504 ✅, integration 110/110 ✅. The new tests failed before the fix (3 failed, 19 passed in `bot-filter.test.ts`).
   - Verified with the P0 changes: typecheck ✅, build ✅, unit 511/511 ✅, integration 110/110 ✅ (`snapurl_test` only), `git diff --check` clean.
-  - P0 commit: made by Claude after the developer's explicit approval; parent `3916f13`, exactly the 3 approved files (20 insertions, 3 deletions). Not pushed.
+  - P0 commit: made by Claude after the developer's explicit approval; parent `3916f13`, exactly the 3 approved files (20 insertions, 3 deletions). Pushed 2026-12-30 with `feature/ai-analysis`.
 - **A1** save the plan and correct this file: done, `f365362`. Documentation only, so no tests were run.
-- **A2–A7** are done on `feature/analytics`, not pushed:
+- **A2–A7** are done on `feature/analytics`; pushed 2026-12-30 with `feature/ai-analysis`:
   - A2 `c2aa97d` device and browser classifier; A3 `0f31cb4` query validation; A4 `d55b8cb` report service; A5 `117573e` link endpoint; A6 `9624499` account endpoint; A7 `45f8b1b` sample data script (run on `snapurl_bench`; `snapurl_dev` also holds its demo account, but who ran it there and when is not recorded)
 - **Changes made during A8**, each approved separately. The plan expected no migration, and no redirect or buffer change after P0:
   - `bf75fda` covering index (migration `20261222080538_clicks_covering_index`), and stored referrers limited to 1,024 characters
@@ -451,7 +451,7 @@ Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch
 - **M4A** is closed: A8 was accepted on 2026-12-25 with its exception, and the developer then approved starting M4B from `a3860d5`.
 
 ### Milestone 4B (React web app)
-Branch `feature/analytics-frontend`, local and not pushed. No server code changed: `git diff a3860d5..4a25c91 -- server` is empty.
+Branch `feature/analytics-frontend`; its commits were pushed 2026-12-30 with `feature/ai-analysis`. No server code changed: `git diff a3860d5..4a25c91 -- server` is empty.
 
 | Task | Commit | Client tests |
 |---|---|---|
@@ -500,7 +500,7 @@ Branch `feature/analytics-frontend`, local and not pushed. No server code change
 - No test catches the redirect to login adding an extra browser-history entry.
 - The timing of the logout warning's announcement needs further thought.
 
-- **Milestone 4 is closed locally** (`ec35d50`). Pushing and merging its branches need approval.
+- **Milestone 4 is closed** (`ec35d50`). Its commits are pushed but not merged; merging needs approval.
 
 ## Milestone 5 progress
 Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage, install, migration, commit, push and real Gemini call needs its own approval.
@@ -520,6 +520,7 @@ Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage
 | **C7** background worker, startup and shutdown | `7b30931` | 1,190 | 417 | 299 |
 | **C8** `GET` and `POST /api/links/:id/analysis` | `3bb0cf0` | 1,196 | 470 | 299 |
 | **C9** "Page analysis" on the link page | `b14319e` | – | – | 381 |
+| **C11** documentation, and one corrected code comment | `532cc91` | 1,196 | – | 381 |
 
 - **The counts** are the tests that passed when each stage was finished; "–" means that suite was not recorded for that stage. Integration tests ran on `snapurl_test` only.
 
@@ -556,7 +557,7 @@ Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage
 - VoiceOver on the new section, Safari and a physical phone.
 - The C10 check left out short-link redirects and logout, because both write to the database.
 
-- **Next:** review and commit C11. Then the developer decides about pushing and merging, resolving the question about Gemini's terms, and planning **Milestone 6** (public link profiles). Each needs its own approval.
+- **Next:** the developer decides about merging, resolving the question about Gemini's terms, and planning **Milestone 6** (public link profiles). Each needs its own approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
