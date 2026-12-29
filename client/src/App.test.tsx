@@ -418,6 +418,8 @@ describe('focus after navigation', () => {
       '/api/links': () => Response.json({ links: [link], nextCursor: null }),
       '/api/analytics': () => Response.json({ ...report, topLinks: [{ ...link, clicks: 1 }] }),
       '/api/analytics/links/a': () => Response.json({ ...report, link }),
+      '/api/links/a': () => Response.json(link),
+      '/api/links/a/analysis': () => Response.json({ enabled: true, analysis: null }),
     }
     vi.stubGlobal('fetch', vi.fn(async (url: string) => answers[url.split('?')[0]]()))
     window.history.replaceState(null, '', path)

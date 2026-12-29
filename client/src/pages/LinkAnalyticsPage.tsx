@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link as RouterLink, useParams } from 'react-router'
 import { AnalyticsReport } from '../analytics/AnalyticsReport.tsx'
-import { ApiError, getLinkAnalytics, type AnalyticsQuery, type Link } from '../api.ts'
+import { ApiError, getLink, getLinkAnalytics, type AnalyticsQuery, type Link } from '../api.ts'
 import { CopyButton } from '../links/CopyButton.tsx'
+import { LinkAnalysis } from '../links/LinkAnalysis.tsx'
 import { PageHeading } from '../PageHeading.tsx'
 
 const external = { target: '_blank', rel: 'noopener noreferrer' }
@@ -37,6 +38,20 @@ function LinkNotFound() {
 function LinkAnalytics({ id }: { id: string }) {
   const [link, setLink] = useState<Link | null>(null)
   const [notFound, setNotFound] = useState(false)
+  // Asked for separately, so the page analysis doesn't depend on the report.
+  useEffect(() => {
+    const controller = new AbortController()
+    getLink(id, controller.signal)
+      .then((found) => {
+        // The report also brings the link. If it was faster, or refreshed since, it is newer.
+        if (!controller.signal.aborted) setLink((current) => current ?? found)
+      })
+      .catch((error: unknown) => {
+        // Any other failure needs no message: the report still brings the link.
+        if (!controller.signal.aborted && error instanceof ApiError && error.status === 404) setNotFound(true)
+      })
+    return () => controller.abort()
+  }, [id])
   // useAnalytics needs the same function on every render.
   const load = useCallback(
     async (query: AnalyticsQuery, signal: AbortSignal) => {
@@ -61,6 +76,8 @@ function LinkAnalytics({ id }: { id: string }) {
       <title>Link analytics | SnapURL-AI</title>
       <PageHeading>Link analytics</PageHeading>
       {link && <LinkDetails link={link} />}
+      {/* A new destination starts the section again, so it reads what the server says about that one. */}
+      {link && <LinkAnalysis key={link.originalUrl} linkId={link.id} onNotFound={() => setNotFound(true)} />}
       <AnalyticsReport load={load}>{() => null}</AnalyticsReport>
     </div>
   )

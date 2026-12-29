@@ -3,13 +3,16 @@ import {
   ApiError,
   createLink,
   getAccountAnalytics,
+  getAnalysis,
   getHealth,
+  getLink,
   getLinkAnalytics,
   getMe,
   listLinks,
   login,
   logout,
   register,
+  requestAnalysis,
   setUnauthorizedHandler,
 } from './api.ts'
 
@@ -51,6 +54,8 @@ describe('requests', () => {
       () => getLinkAnalytics('a/b', query),
       '/api/analytics/links/a%2Fb?timeZone=Asia%2FKolkata&days=30&interval=day',
     ],
+    ['getLink', () => getLink('a/b'), '/api/links/a%2Fb'],
+    ['getAnalysis', () => getAnalysis('a/b'), '/api/links/a%2Fb/analysis'],
   ])('%s sends a GET to the right URL', async (_name, call, url) => {
     const fetchMock = stubFetch(() => Response.json({}))
     await call()
@@ -71,6 +76,15 @@ describe('requests', () => {
     expect(init?.method).toBe('POST')
     expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
     expect(JSON.parse(String(init?.body))).toEqual(body)
+  })
+
+  it('requestAnalysis sends a POST without a body', async () => {
+    const fetchMock = stubFetch(() => Response.json({}))
+    await requestAnalysis('a/b')
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/links/a%2Fb/analysis')
+    expect(init?.method).toBe('POST')
+    expect(init?.body).toBeUndefined()
   })
 })
 

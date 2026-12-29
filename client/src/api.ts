@@ -32,6 +32,22 @@ export type AccountReport = Report & {
 }
 export type LinkReport = Report & { link: Link }
 
+// status and errorCode stay plain strings, so a value this page doesn't know can't break it.
+export type AnalysisView = {
+  enabled: boolean
+  analysis: {
+    job: { status: string; errorCode: string | null; requestedAt: string; url: string; isCurrent: boolean }
+    result: {
+      summary: string
+      category: string
+      topics: string[]
+      analysedAt: string
+      url: string
+      isCurrent: boolean
+    } | null
+  } | null
+}
+
 export type Issue = { path: string; message: string }
 
 // Every failed call throws this, except an aborted one.
@@ -103,7 +119,15 @@ export const logout = () => request<void>('/api/auth/logout', { method: 'POST' }
 
 export const listLinks = (cursor: string | null, signal?: AbortSignal) =>
   request<LinkPage>(cursor === null ? '/api/links' : `/api/links?${new URLSearchParams({ cursor })}`, { signal })
+export const getLink = (id: string, signal?: AbortSignal) =>
+  request<Link>(`/api/links/${encodeURIComponent(id)}`, { signal })
 export const createLink = (input: { url: string; alias?: string }) => post<Link>('/api/links', input)
+
+const analysisPath = (linkId: string) => `/api/links/${encodeURIComponent(linkId)}/analysis`
+export const getAnalysis = (linkId: string, signal?: AbortSignal) =>
+  request<AnalysisView>(analysisPath(linkId), { signal })
+// Uses one of the user's analyses for today, unless one is already queued or running.
+export const requestAnalysis = (linkId: string) => request<AnalysisView>(analysisPath(linkId), { method: 'POST' })
 
 export const getAccountAnalytics = (query: AnalyticsQuery, signal?: AbortSignal) =>
   request<AccountReport>(`/api/analytics?${analyticsParams(query)}`, { signal })

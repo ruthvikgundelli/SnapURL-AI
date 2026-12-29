@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { StrictMode, type ReactNode } from 'react'
 import { BrowserRouter } from 'react-router'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import type { Issue, Link, LinkReport } from '../api.ts'
+import type { AnalysisView, Issue, Link, LinkReport } from '../api.ts'
 import App from '../App.tsx'
 import { SessionProvider } from '../auth/SessionProvider.tsx'
 
@@ -64,11 +64,13 @@ const zoneRefused = () => {
 }
 
 type Answer = (url: string) => Response | Promise<Response>
-type Answers = { me?: Answer; login?: Answer; analytics?: Answer }
+type Answers = { me?: Answer; login?: Answer; link?: Answer; analysis?: Answer; analytics?: Answer }
 
 function answerFor(answers: Answers, url: string): Answer {
   if (url === '/api/auth/me') return answers.me ?? loggedIn
   if (url === '/api/auth/login') return answers.login!
+  if (url.endsWith('/analysis')) return answers.analysis ?? noAnswer
+  if (url.startsWith('/api/links/')) return answers.link ?? noAnswer
   return answers.analytics ?? noAnswer
 }
 
@@ -91,7 +93,9 @@ function stubApi(answers: Answers = {}, { ignoreAbort = false } = {}) {
         const { pathname, searchParams } = new URL(url, window.location.origin)
         return { path: pathname, query: Object.fromEntries(searchParams), signal: init!.signal! }
       })
-  return { answers, requests }
+  const signalsFor = (path: string) =>
+    fetchMock.mock.calls.filter(([url]) => url === path).map(([, init]) => init!.signal!)
+  return { answers, requests, signalsFor }
 }
 
 const pageOf = (id: string) => `/links/${id}/analytics`
@@ -421,6 +425,158 @@ describe('switching links', () => {
       expect(destination('a')).toBeTruthy()
       expect(total('Clicks in this period')).toBe('12')
     })
+  })
+})
+
+describe('page analysis', () => {
+  const link = (id: string, originalUrl = `https://example.com/${id}`) => () =>
+    Response.json({ ...makeLink(id), originalUrl })
+  const analysis = (summary?: string) => () => {
+    const about = { url: 'https://example.com/a', isCurrent: true }
+    const body: AnalysisView = {
+      enabled: true,
+      analysis: summary === undefined ? null : {
+        job: { status: 'succeeded', errorCode: null, requestedAt: '2026-12-29T09:59:00.000Z', ...about },
+        result: { summary, category: 'other', topics: [], analysedAt: '2026-12-29T10:00:00.000Z', ...about },
+      },
+    }
+    return Response.json(body)
+  }
+  const analyse = () => screen.findByRole('button', { name: 'Analyse page' })
+
+  it.each([
+    { cause: 'fails with a 500', analytics: failure(500, INTERNAL), message: GENERIC },
+    { cause: 'has no connection', analytics: networkFailure, message: NO_RESPONSE },
+  ])('works while the report $cause, and stays when Retry works', async ({ analytics, message }) => {
+    const { answers } = stubApi({ link: link('a'), analysis: analysis(), analytics })
+    renderPage('a')
+
+    const control = await analyse()
+    expect(destination('a')).toBeTruthy()
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    answers.analytics = report('a')
+    fireEvent.click(button('Retry'))
+    await findTotals()
+    expect(button('Analyse page')).toBe(control)
+  })
+
+  it('works while the report has not answered', async () => {
+    stubApi({ link: link('a'), analysis: analysis('About shoes.') })
+    renderPage('a')
+
+    expect(await screen.findByText('About shoes.')).toBeTruthy()
+    expect(screen.getByText('Loading analytics…')).toBeTruthy()
+    expect(button('Refresh')).toBeTruthy()
+  })
+
+  it('works when only the request for the link fails, without an extra error', async () => {
+    stubApi({ link: failure(500, INTERNAL), analysis: analysis(), analytics: report('a') })
+    renderPage('a')
+
+    await findTotals()
+    expect(await analyse()).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('asks for no analysis before the link is known, or when it is missing', async () => {
+    const { answers, signalsFor } = stubApi()
+    const { unmount } = renderPage('a')
+    await heading()
+    expect(screen.queryByRole('heading', { name: 'Page analysis' })).toBeNull()
+    unmount()
+
+    answers.link = missing
+    renderPage('a')
+    await notFound()
+    expect(signalsFor('/api/links/a/analysis')).toEqual([])
+  })
+
+  it('leaves the report working when the analysis fails', async () => {
+    stubApi({ link: link('a'), analysis: failure(500, INTERNAL), analytics: report('a') })
+    renderPage('a')
+
+    await findTotals()
+    expect((await screen.findByRole('alert')).textContent).toBe(GENERIC)
+    expect(button('Check again')).toBeTruthy()
+    expect(total('All-time clicks')).toBe('345')
+    expect(main().queryByText(INTERNAL)).toBeNull()
+  })
+
+  it('says the link is not found when the analysis request finds it gone', async () => {
+    stubApi({ link: link('a'), analysis: missing, analytics: report('a') })
+    renderPage('a')
+    expect(await notFound()).toBeTruthy()
+  })
+
+  it('goes to login when the session ends', async () => {
+    stubApi({ link: link('a'), analysis: loggedOut })
+    renderPage('a')
+    await waitFor(() => expect(window.location.pathname).toBe('/login'))
+  })
+
+  it('never replaces a newer link from the report with a late answer', async () => {
+    const late = deferred()
+    const analytics = report('a', { link: { ...makeLink('a'), originalUrl: 'https://new.example/' } })
+    stubApi({ link: late.answer, analysis: analysis(), analytics })
+    renderPage('a')
+
+    await findTotals()
+    await late.send(link('a')())
+    expect(destination('a')).toBeNull()
+    expect(screen.getByRole('link', { name: 'https://new.example/' })).toBeTruthy()
+  })
+
+  it('reads the analysis again when Refresh brings a new destination, but not otherwise', async () => {
+    const { answers, signalsFor } = stubApi({ link: link('a'), analysis: analysis('About the old page.'), analytics: report('a') })
+    renderPage('a')
+    await findTotals()
+    await screen.findByText('About the old page.')
+    const asked = signalsFor('/api/links/a/analysis').length
+    fireEvent.click(button('Refresh'))
+    await findTotals()
+    expect(signalsFor('/api/links/a/analysis')).toHaveLength(asked)
+
+    answers.analytics = report('a', { link: { ...makeLink('a'), originalUrl: 'https://new.example/' } })
+    answers.analysis = analysis('About the new page.')
+    fireEvent.click(button('Refresh'))
+    expect(await screen.findByText('About the new page.')).toBeTruthy()
+    expect(screen.queryByText('About the old page.')).toBeNull()
+  })
+
+  it('cancels both requests when the page is left', async () => {
+    const { answers, signalsFor } = stubApi({ analysis: noAnswer })
+    renderPage('a')
+    await heading()
+    const [waiting] = signalsFor('/api/links/a').slice(-1)
+    expect(waiting.aborted).toBe(false)
+    answers.link = link('b')
+    await goTo('b')
+    expect(waiting.aborted).toBe(true)
+    await screen.findByText('Loading page analysis…')
+    const [reading] = signalsFor('/api/links/b/analysis').slice(-1)
+    fireEvent.click(main().getByRole('link', { name: 'My Links' }))
+    await waitFor(() => expect(reading.aborted).toBe(true))
+  })
+
+  it.each(['link', 'analysis'] as const)("never shows a late answer for one link's %s under another", async (late) => {
+    const first = deferred()
+    const byLink = (forA: Answer, forB: Answer) => (url: string) => (url.includes('/a') && !url.includes('/links/b') ? forA : forB)(url)
+    stubApi(
+      late === 'link'
+        ? { link: byLink(first.answer, link('b')), analysis: analysis('About b.') }
+        : { link: byLink(link('a'), link('b')), analysis: byLink(first.answer, analysis('About b.')) },
+      { ignoreAbort: true },
+    )
+    renderPage('a')
+    await heading()
+    if (late === 'analysis') await screen.findByText('Loading page analysis…')
+    await goTo('b')
+    expect(await screen.findByText('About b.')).toBeTruthy()
+    await first.send(late === 'link' ? link('a')() : analysis('About a.')())
+    expect(destination('b')).toBeTruthy()
+    expect(destination('a')).toBeNull()
+    expect(screen.getByText('About b.')).toBeTruthy()
+    expect(screen.queryByText('About a.')).toBeNull()
   })
 })
 

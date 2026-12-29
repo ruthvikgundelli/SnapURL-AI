@@ -9,9 +9,12 @@ const USER_FACING = [0, 400, 401, 403, 409, 429, 503] // 0: no response, message
 const isUserFacing = (error: unknown): error is ApiError =>
   error instanceof ApiError && USER_FACING.includes(error.status)
 
-function waitText(seconds: number): string {
-  const [amount, unit] = seconds < 60 ? [seconds, 'second'] : [Math.ceil(seconds / 60), 'minute']
-  return `Try again in about ${amount} ${unit}${amount === 1 ? '' : 's'}.`
+// The length only chooses the unit. Rounded up, so nobody is told to try again too early.
+export function duration(seconds: number): string {
+  let [amount, unit] = [seconds, 'second']
+  if (seconds >= 60) [amount, unit] = [Math.ceil(seconds / 60), 'minute']
+  if (seconds >= 3600) [amount, unit] = [Math.ceil(seconds / 3600), 'hour']
+  return `${amount} ${unit}${amount === 1 ? '' : 's'}`
 }
 
 export function issueFor(error: unknown, field: string): string | undefined {
@@ -21,7 +24,7 @@ export function issueFor(error: unknown, field: string): string | undefined {
 export function userMessage(error: unknown): string {
   if (!isUserFacing(error)) return 'Something went wrong. Please try again.'
   if (error.status === 429 && error.retryAfterSeconds !== null) {
-    return `${error.message}. ${waitText(error.retryAfterSeconds)}`
+    return `${error.message}. Try again in about ${duration(error.retryAfterSeconds)}.`
   }
   return error.message
 }
