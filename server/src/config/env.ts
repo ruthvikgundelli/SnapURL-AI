@@ -138,6 +138,8 @@ const envSchema = databaseEnvSchema
         .optional(),
     ),
     GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-3.5-flash-lite")),
+    // Gemini requests per UTC day for the whole app, retries included. It limits calls, not money.
+    AI_DAILY_LIMIT_TOTAL: positiveInteger(200),
   })
   // Both origins depend on NODE_ENV: required in production, a local default elsewhere.
   .superRefine((env, ctx) => {

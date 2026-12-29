@@ -1,3 +1,6 @@
+import { createAnalysisWorker } from "./ai/analysis-worker.js";
+import { createGeminiClient } from "./ai/gemini-client.js";
+import { createPageFetcher } from "./ai/page-fetcher.js";
 import { createApp } from "./app.js";
 import { createClickBuffer } from "./clicks/click-buffer.js";
 import { EnvValidationError, parseEnv, type Env } from "./config/env.js";
@@ -53,6 +56,19 @@ function main(): void {
   });
   clickBuffer.start();
 
+  // Without a Gemini key there is no AI worker at all: no timer and no queries.
+  const worker =
+    env.GEMINI_API_KEY === undefined
+      ? undefined
+      : createAnalysisWorker({
+          prisma,
+          fetchPage: createPageFetcher(env.PUBLIC_BASE_URL),
+          analysePage: createGeminiClient({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, fetch }),
+          model: env.GEMINI_MODEL,
+          dailyLimit: env.AI_DAILY_LIMIT_TOTAL,
+          log: console.log,
+        });
+
   // No callback: success and failure are handled through the server's own
   // events, using plain Node.js behaviour rather than Express's listen wrapper.
   const auth = {
@@ -65,6 +81,8 @@ function main(): void {
 
   server.once("listening", () => {
     console.log(`SnapURL-AI server listening on http://localhost:${env.PORT}`);
+    worker?.start(); // only once the port is ours
+    console.log(`AI link analysis is ${worker ? "on" : "off (GEMINI_API_KEY is not set)"}.`);
   });
 
   // Node reports bind failures (e.g. EADDRINUSE) and later server-level errors
@@ -85,11 +103,12 @@ function main(): void {
     }
   });
 
-  // Bounded graceful shutdown: requests, the click drain and the database
-  // disconnect share one SHUTDOWN_TIMEOUT_MS deadline (src/lifecycle/shutdown.ts).
+  // Bounded graceful shutdown: requests, the click drain, the AI worker and the
+  // database disconnect share one SHUTDOWN_TIMEOUT_MS deadline (src/lifecycle/shutdown.ts).
   const shutdown = createShutdown({
     server,
     clickBuffer,
+    worker,
     disconnect: disconnectPrisma,
     timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
     log: console.log,

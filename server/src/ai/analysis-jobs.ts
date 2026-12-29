@@ -102,6 +102,15 @@ export async function giveBackJob(db: Db, job: ClaimedJob): Promise<boolean> {
   return givenBack === 1;
 }
 
+// True while this worker still holds the job. It changes nothing.
+export async function holdsLease(db: Db, job: ClaimedJob): Promise<boolean> {
+  const held = await db.$queryRaw<unknown[]>`
+    SELECT 1 FROM link_analyses
+    WHERE link_id = ${job.linkId}::uuid AND lease_token = ${job.leaseToken}::uuid
+      AND status = 'running' AND lease_until > now()`;
+  return held.length === 1;
+}
+
 // Counts one use today (UTC), or returns false if the limit is reached. The counter row is locked
 // while it changes, so simultaneous calls cannot share the last place. The limit must be at least 1.
 export async function takeDailyUse(db: Db, scope: string, limit: number): Promise<boolean> {
@@ -117,4 +126,9 @@ export async function takeDailyUse(db: Db, scope: string, limit: number): Promis
 // a request that may have been sent has to count.
 export async function reserveGlobalCall(db: Db, limit: number): Promise<boolean> {
   return takeDailyUse(db, GLOBAL_SCOPE, limit);
+}
+
+// Only today's counters are used. A week is kept for looking back.
+export async function deleteOldCounters(db: Db): Promise<number> {
+  return db.$executeRaw`DELETE FROM ai_usage_counters WHERE day < (now() AT TIME ZONE 'UTC')::date - 7`;
 }

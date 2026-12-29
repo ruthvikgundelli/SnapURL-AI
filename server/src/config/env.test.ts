@@ -34,6 +34,7 @@ describe("parseEnv", () => {
       CLICK_FLUSH_MAX_ATTEMPTS: 3,
       SHUTDOWN_TIMEOUT_MS: 10_000,
       GEMINI_MODEL: "gemini-3.5-flash-lite",
+      AI_DAILY_LIMIT_TOTAL: 200,
     });
   });
 
@@ -246,6 +247,7 @@ describe.each([
   ["CLICK_FLUSH_MAX_BATCH", 500],
   ["CLICK_FLUSH_MAX_ATTEMPTS", 3],
   ["SHUTDOWN_TIMEOUT_MS", 10_000],
+  ["AI_DAILY_LIMIT_TOTAL", 200],
 ] as const)("parseEnv: %s", (name, defaultValue) => {
   it(`defaults to ${defaultValue}, including when empty`, () => {
     expect(parseEnv(APP_ENV)[name]).toBe(defaultValue);

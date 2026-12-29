@@ -4,9 +4,11 @@ import { Prisma, type PrismaClient } from "../generated/prisma/client.js";
 import {
   claimNextJob,
   completeJob,
+  deleteOldCounters,
   failInterruptedJobs,
   failJob,
   giveBackJob,
+  holdsLease,
   reserveGlobalCall,
   takeDailyUse,
   type ClaimedJob,
@@ -339,6 +341,42 @@ describe("analysis jobs (real snapurl_test database)", () => {
     });
   });
 
+  describe("holdsLease", () => {
+    it("is true for the current holder, and changes nothing", async () => {
+      const linkId = await addJob();
+      const job = await claim();
+      const before = await jobRow(linkId);
+
+      expect(await holdsLease(prisma, job)).toBe(true);
+      expect(await jobRow(linkId)).toEqual(before);
+    });
+
+    it("is false for another worker's token", async () => {
+      await addJob();
+      const job = await claim();
+
+      expect(await holdsLease(prisma, { ...job, leaseToken: OTHER_TOKEN })).toBe(false);
+    });
+
+    it("is false once the lease has run out, even if nobody reclaimed the job", async () => {
+      const linkId = await addJob();
+      const job = await claim();
+      await prisma.linkAnalysis.update({ where: { linkId }, data: { leaseUntil: LONG_AGO } });
+
+      expect(await holdsLease(prisma, job)).toBe(false);
+    });
+
+    it("is false for a finished job and for a deleted link", async () => {
+      const linkId = await addJob();
+      const job = await claim();
+      await completeJob(prisma, job, NEW_RESULT);
+      expect(await holdsLease(prisma, job)).toBe(false);
+
+      await prisma.link.delete({ where: { id: linkId } });
+      expect(await holdsLease(prisma, job)).toBe(false);
+    });
+  });
+
   describe("a worker that no longer owns the job", () => {
     const finishers = [
       { name: "completeJob", finish: (job: ClaimedJob) => completeJob(prisma, job, NEW_RESULT) },
@@ -486,6 +524,18 @@ describe("analysis jobs (real snapurl_test database)", () => {
       else await first;
       expect(await waiting).toBe(scenario.second);
       expect(await countToday("global")).toBe(1);
+    });
+  });
+
+  describe("deleteOldCounters", () => {
+    it("removes counters more than 7 days old and keeps the rest", async () => {
+      await prisma.$executeRaw`
+        INSERT INTO ai_usage_counters (day, scope, count)
+        SELECT (now() AT TIME ZONE 'UTC')::date - age, 'age-' || age, 1 FROM unnest(ARRAY[0, 7, 8, 30]) AS age`;
+
+      expect(await deleteOldCounters(prisma)).toBe(2);
+      const kept = await prisma.aiUsageCounter.findMany({ orderBy: { day: "asc" } });
+      expect(kept.map((row) => row.scope)).toEqual(["age-7", "age-0"]);
     });
   });
 });

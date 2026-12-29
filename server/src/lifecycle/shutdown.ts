@@ -3,12 +3,14 @@ import type { ClickBuffer } from "../clicks/click-buffer.js";
 
 // Bounded graceful shutdown (Milestone 3, M6). One deadline, set when the first
 // signal arrives, is shared by every phase: finishing requests, draining the
-// click buffer and disconnecting the database. A second signal is ignored.
+// click buffer, stopping the AI worker (if there is one) and disconnecting the
+// database. A second signal is ignored.
 // The exit status goes through process.exitCode; process.exit() is never called.
 
 export interface ShutdownDeps {
   server: Pick<Server, "close" | "closeAllConnections">;
   clickBuffer: Pick<ClickBuffer, "drain" | "stats">;
+  worker?: { stop(): Promise<void> }; // stop() never rejects
   disconnect: () => Promise<void>; // never rejects; index.ts memoises it
   timeoutMs: number;
   log: (line: string) => void;
@@ -31,7 +33,7 @@ async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boo
 }
 
 export function createShutdown(deps: ShutdownDeps): (signal: NodeJS.Signals) => Promise<void> {
-  const { server, clickBuffer, disconnect, timeoutMs, log, now = Date.now } = deps;
+  const { server, clickBuffer, worker, disconnect, timeoutMs, log, now = Date.now } = deps;
   let started = false;
 
   return async (signal) => {
@@ -46,6 +48,8 @@ export function createShutdown(deps: ShutdownDeps): (signal: NodeJS.Signals) => 
     // close() stops accepting connections and closes idle keep-alive ones;
     // its callback runs once every active request has ended.
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    // Started now so that AI jobs are cancelled at once; waited for after the clicks are safe.
+    const workerStopped = worker?.stop();
     if (await settlesWithin(closed, deadline - now())) {
       log("HTTP server closed; all requests finished.");
     } else {
@@ -59,6 +63,10 @@ export function createShutdown(deps: ShutdownDeps): (signal: NodeJS.Signals) => 
       `Click buffer drained: written ${s.written}; dropped: full ${s.droppedFull}, after retries ` +
         `${s.droppedAfterRetries}, deleted links ${s.droppedMissingLink}, on shutdown ${s.droppedOnShutdown}.`,
     );
+
+    if (workerStopped && !(await settlesWithin(workerStopped, deadline - now()))) {
+      log("AI analysis worker did not finish before the shutdown deadline; its jobs resume when their leases end.");
+    }
 
     // The single disconnect attempt. Timing out the wait does not cancel it: pg's
     // Pool.end() keeps waiting for any query still running, and the process exits
