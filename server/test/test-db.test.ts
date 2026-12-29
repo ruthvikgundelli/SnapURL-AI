@@ -35,14 +35,20 @@ describe("resetDatabase", () => {
     );
   });
 
-  it("truncates exactly the three app tables and never the migrations table", async () => {
+  it("truncates exactly the five app tables and never the migrations table", async () => {
     const { prisma, executeRaw } = fakePrisma("snapurl_test");
 
     await resetDatabase(prisma);
 
     const sql = (executeRaw.mock.calls[0]?.[0] as TemplateStringsArray).join("?");
     expect(sql).toMatch(/^TRUNCATE TABLE/);
-    for (const table of ['"users"', '"links"', '"clicks"']) expect(sql).toContain(table);
+    expect(sql.match(/"[^"]+"/g)?.sort()).toEqual([
+      '"ai_usage_counters"',
+      '"clicks"',
+      '"link_analyses"',
+      '"links"',
+      '"users"',
+    ]);
     expect(sql).not.toContain("_prisma_migrations");
   });
 

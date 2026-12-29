@@ -25,7 +25,7 @@ async function expectPrismaError(
   if (constraint !== undefined) expect(String(error.message)).toContain(constraint);
 }
 
-describe("database schema (users, links, clicks)", () => {
+describe("database schema", () => {
   let prisma: PrismaClient;
 
   beforeAll(async () => {
@@ -198,6 +198,11 @@ describe("database schema (users, links, clicks)", () => {
       ORDER BY conname`;
     expect(constraints.map((constraint) => constraint.conname)).toEqual([
       "clicks_country_format_chk",
+      "link_analyses_error_only_when_failed_chk",
+      "link_analyses_lease_only_when_running_chk",
+      "link_analyses_result_complete_chk",
+      "link_analyses_status_chk",
+      "link_analyses_succeeded_has_result_chk",
       "links_short_code_lowercase_chk",
       "users_email_lowercase_chk",
       "users_token_version_nonnegative_chk",
@@ -313,6 +318,179 @@ describe("database schema (users, links, clicks)", () => {
       const [stored] = await prisma.$queryRaw<{ referrer_bytes: number; user_agent_bytes: number }[]>`
         SELECT octet_length(referrer) AS referrer_bytes, octet_length(user_agent) AS user_agent_bytes FROM clicks`;
       expect(stored).toEqual({ referrer_bytes: 1024, user_agent_bytes: 1024 });
+    });
+  });
+
+  describe("link_analyses", () => {
+    const LEASE = { leaseToken: MISSING_USER_ID, leaseUntil: new Date("2030-01-01T00:02:00.000Z") };
+    const RESULT = {
+      summary: "A page about examples.",
+      category: "article",
+      topics: ["examples"],
+      resultUrl: "https://example.com/page",
+      analysedAt: new Date("2030-01-01T00:00:00.000Z"),
+      model: "test-model",
+    };
+
+    const createAnalysis = async (data: object = {}) => {
+      const user = await createUser();
+      const link = await createLink(user.id);
+      return prisma.linkAnalysis.create({
+        data: { linkId: link.id, requestedUrl: "https://example.com/page", ...data },
+      });
+    };
+
+    it("stores a new job as queued, with no attempts, lease, error or result", async () => {
+      const job = await createAnalysis();
+      expect(job).toMatchObject({
+        requestedUrl: "https://example.com/page",
+        status: "queued",
+        attempts: 0,
+        leaseToken: null,
+        leaseUntil: null,
+        errorCode: null,
+        summary: null,
+        category: null,
+        resultUrl: null,
+        analysedAt: null,
+        model: null,
+        inputTokens: null,
+        outputTokens: null,
+      });
+      expect(job.runAfter).toBeInstanceOf(Date);
+      expect(job.requestedAt).toBeInstanceOf(Date);
+
+      // Prisma reads a NULL list as [], so "no topics yet" is checked in SQL.
+      const [stored] = await prisma.$queryRaw<{ absent: boolean }[]>`
+        SELECT topics IS NULL AS absent FROM link_analyses`;
+      expect(stored?.absent).toBe(true);
+    });
+
+    it.each([
+      ["running with a lease", { status: "running", ...LEASE }],
+      ["failed with an error code", { status: "failed", errorCode: "page_unreachable" }],
+      ["succeeded with a result", { status: "succeeded", ...RESULT }],
+      ["succeeded with an empty topic list", { status: "succeeded", ...RESULT, topics: [] }],
+      ["succeeded with token counts", { status: "succeeded", ...RESULT, inputTokens: 6000, outputTokens: 400 }],
+      ["queued again, keeping the last result", { status: "queued", ...RESULT }],
+      ["running again, keeping the last result", { status: "running", ...LEASE, ...RESULT }],
+      ["failed, keeping the last result", { status: "failed", errorCode: "interrupted", ...RESULT }],
+    ])("accepts a job that is %s", async (_name, data) => {
+      expect(await createAnalysis(data)).toMatchObject(data);
+    });
+
+    it("rejects an unknown status", async () => {
+      await expectPrismaError(createAnalysis({ status: "paused" }), "P2039", "link_analyses_status_chk");
+    });
+
+    it.each([
+      ["queued with a lease", { status: "queued", ...LEASE }],
+      ["failed with a lease", { status: "failed", errorCode: "interrupted", ...LEASE }],
+      ["succeeded with a lease", { status: "succeeded", ...RESULT, ...LEASE }],
+      ["queued with only a lease token", { status: "queued", leaseToken: LEASE.leaseToken }],
+      ["queued with only a lease end", { status: "queued", leaseUntil: LEASE.leaseUntil }],
+      ["running without a lease", { status: "running" }],
+      ["running without a lease token", { status: "running", leaseUntil: LEASE.leaseUntil }],
+      ["running without a lease end", { status: "running", leaseToken: LEASE.leaseToken }],
+    ])("rejects a job that is %s", async (_name, data) => {
+      await expectPrismaError(createAnalysis(data), "P2039", "link_analyses_lease_only_when_running_chk");
+    });
+
+    it.each([
+      ["queued with an error code", { status: "queued", errorCode: "interrupted" }],
+      ["running with an error code", { status: "running", ...LEASE, errorCode: "interrupted" }],
+      ["succeeded with an error code", { status: "succeeded", ...RESULT, errorCode: "interrupted" }],
+      ["failed without an error code", { status: "failed" }],
+    ])("rejects a job that is %s", async (_name, data) => {
+      await expectPrismaError(createAnalysis(data), "P2039", "link_analyses_error_only_when_failed_chk");
+    });
+
+    it.each(Object.keys(RESULT))("rejects a result without %s", async (field) => {
+      const data = Object.fromEntries(Object.entries(RESULT).filter(([name]) => name !== field));
+      await expectPrismaError(createAnalysis(data), "P2039", "link_analyses_result_complete_chk");
+    });
+
+    it.each(Object.entries(RESULT))("rejects %s on its own", async (field, value) => {
+      await expectPrismaError(createAnalysis({ [field]: value }), "P2039", "link_analyses_result_complete_chk");
+    });
+
+    it("rejects a succeeded job without a result", async () => {
+      await expectPrismaError(
+        createAnalysis({ status: "succeeded" }),
+        "P2039",
+        "link_analyses_succeeded_has_result_chk",
+      );
+    });
+
+    it("allows one analysis per link (primary key, P2002)", async () => {
+      const { linkId } = await createAnalysis();
+      await expectPrismaError(
+        prisma.linkAnalysis.create({ data: { linkId, requestedUrl: "https://example.com/other" } }),
+        "P2002",
+      );
+    });
+
+    it("rejects an analysis of a link that does not exist (foreign key, P2003)", async () => {
+      await expectPrismaError(
+        prisma.linkAnalysis.create({ data: { linkId: MISSING_USER_ID, requestedUrl: "https://example.com/" } }),
+        "P2003",
+        "link_analyses_link_id_fkey",
+      );
+    });
+
+    it("is deleted with its link (cascade)", async () => {
+      const { linkId } = await createAnalysis();
+      await prisma.link.delete({ where: { id: linkId } });
+      expect(await prisma.linkAnalysis.count()).toBe(0);
+    });
+
+    it("indexes jobs by (status, run_after)", async () => {
+      const indexes = await prisma.$queryRaw<{ indexdef: string }[]>`
+        SELECT indexdef FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'link_analyses' AND indexname <> 'link_analyses_pkey'`;
+      expect(indexes).toEqual([
+        {
+          indexdef:
+            "CREATE INDEX link_analyses_status_run_after_idx ON public.link_analyses USING btree (status, run_after)",
+        },
+      ]);
+    });
+  });
+
+  describe("ai_usage_counters", () => {
+    const day = new Date("2030-01-01T00:00:00.000Z");
+    const nextDay = new Date("2030-01-02T00:00:00.000Z");
+
+    it("keeps one count per day and scope (primary key, P2002)", async () => {
+      await prisma.aiUsageCounter.createMany({
+        data: [
+          { day, scope: "global", count: 1 },
+          { day, scope: MISSING_USER_ID, count: 2 },
+          { day: nextDay, scope: "global", count: 3 },
+        ],
+      });
+      await expectPrismaError(prisma.aiUsageCounter.create({ data: { day, scope: "global", count: 1 } }), "P2002");
+
+      const stored = await prisma.aiUsageCounter.findMany({ orderBy: { count: "asc" } });
+      expect(stored).toEqual([
+        { day, scope: "global", count: 1 },
+        { day, scope: MISSING_USER_ID, count: 2 },
+        { day: nextDay, scope: "global", count: 3 },
+      ]);
+    });
+
+    // Otherwise deleting an account or link would reset its limit.
+    it("keeps a user's count when the user is deleted", async () => {
+      const user = await createUser();
+      await prisma.aiUsageCounter.create({ data: { day, scope: user.id, count: 10 } });
+      await prisma.user.delete({ where: { id: user.id } });
+      expect(await prisma.aiUsageCounter.count()).toBe(1);
+    });
+
+    it("is emptied by resetDatabase, although no foreign key links it to users", async () => {
+      await prisma.aiUsageCounter.create({ data: { day, scope: "global", count: 1 } });
+      await resetDatabase(prisma);
+      expect(await prisma.aiUsageCounter.count()).toBe(0);
     });
   });
 

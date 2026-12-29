@@ -33,5 +33,5 @@ export async function getTestPrisma(): Promise<PrismaClient> {
 // every call, so no caller can truncate without it. _prisma_migrations is kept.
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await assertTestDatabase(workerDatabaseUrl(), prisma);
-  await prisma.$executeRaw`TRUNCATE TABLE "clicks", "links", "users" CASCADE`;
+  await prisma.$executeRaw`TRUNCATE TABLE "ai_usage_counters", "link_analyses", "clicks", "links", "users" CASCADE`;
 }
