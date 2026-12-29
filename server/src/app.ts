@@ -37,6 +37,8 @@ export interface AppDeps {
   links: LinkConfig;
   // The redirect only hands clicks to the buffer; index.ts owns its lifecycle.
   clickBuffer: Pick<ClickBuffer, "record">;
+  // Daily limits for AI analysis. Left out when AI is off: requests are then refused.
+  analysis?: { perUser: number; total: number };
   // Tests may inject a registry to inspect what was mounted.
   routeRegistry?: RouteRegistry;
 }

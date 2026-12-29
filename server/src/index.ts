@@ -77,7 +77,10 @@ function main(): void {
     secureCookie: env.NODE_ENV === "production",
   };
   const links = { publicBaseUrl: env.PUBLIC_BASE_URL, createLimitPerMinute: env.LINK_CREATE_LIMIT_PER_MINUTE };
-  const server = createApp({ prisma, auth, links, clickBuffer }).listen(env.PORT);
+  // Built from the worker itself, so the API accepts analysis requests only if there is a worker
+  // to carry them out. If creating the worker throws, the app is never created either.
+  const analysis = worker && { perUser: env.AI_DAILY_LIMIT_PER_USER, total: env.AI_DAILY_LIMIT_TOTAL };
+  const server = createApp({ prisma, auth, links, clickBuffer, analysis }).listen(env.PORT);
 
   server.once("listening", () => {
     console.log(`SnapURL-AI server listening on http://localhost:${env.PORT}`);

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { AppDeps } from "../app.js";
 import { createCsrfGuard } from "../security/csrf-guard.js";
+import { createAnalysisRouter } from "./analysis.js";
 import { createAnalyticsRouter } from "./analytics.js";
 import { createAuthRouter } from "./auth.js";
 import { createDatabaseHealthHandler, healthHandler } from "./health.js";
@@ -21,6 +22,8 @@ export function createApiRouter(deps: AppDeps): Router {
   api.get("/health/db", createDatabaseHealthHandler(deps));
 
   api.use("/auth", createAuthRouter(deps));
+  // Before the links router, which checks the session for everything below /links.
+  api.use("/links", createAnalysisRouter(deps));
   api.use("/links", createLinksRouter(deps));
   api.use("/analytics", createAnalyticsRouter(deps));
 

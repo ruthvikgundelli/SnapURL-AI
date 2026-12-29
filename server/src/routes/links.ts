@@ -17,7 +17,7 @@ import { sendInvalidBody, sendInvalidQuery } from "./validation-error.js";
 
 // One answer for a malformed id, a missing link and another user's link, so
 // they cannot be told apart (D4). The id is never echoed.
-const sendLinkNotFound = (res: Response) => res.status(404).json({ error: "Link not found" });
+export const sendLinkNotFound = (res: Response) => res.status(404).json({ error: "Link not found" });
 
 // /api/links routes: HTTP only (validation, status codes). The work happens in
 // link-service.ts. The CSRF guard in api-router.ts has already checked Origin,
