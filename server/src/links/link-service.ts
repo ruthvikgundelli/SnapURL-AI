@@ -6,6 +6,7 @@ import { generateShortCode } from "./short-code.js";
 // Business logic for links. Routes handle HTTP; this module handles the database.
 
 const MAX_CODE_ATTEMPTS = 5;
+const MAX_PROFILE_LINKS = 50;
 
 export class AliasTakenError extends Error {
   constructor() {
@@ -14,13 +15,21 @@ export class AliasTakenError extends Error {
   }
 }
 
-// What a link looks like outside the server: never userId or updatedAt.
+export class ProfileFullError extends Error {
+  constructor() {
+    super(`Your profile already shows ${MAX_PROFILE_LINKS} links. Remove one before adding another.`);
+    this.name = "ProfileFullError";
+  }
+}
+
+// What a link looks like to its owner: never userId or updatedAt.
 export interface LinkResponse {
   id: string;
   code: string;
   shortUrl: string;
   originalUrl: string;
   expiresAt: Date | null;
+  profileTitle: string | null;
   createdAt: Date;
 }
 
@@ -85,20 +94,46 @@ export async function listLinks(
 
 // Every query below matches both id and userId, so another user's link behaves
 // exactly like a missing one (M3). "Not found" is null or false.
-export function getLink(prisma: PrismaClient, userId: string, id: string): Promise<Link | null> {
+export function getLink(prisma: Prisma.TransactionClient, userId: string, id: string): Promise<Link | null> {
   return prisma.link.findFirst({ where: { id, userId } });
 }
 
-// Writes only the fields given (Prisma skips undefined; a null expiresAt clears
-// it). The short code never changes. Then re-read, which is null if the link
-// was deleted in between.
-export async function updateLink(
+// Only setting a title can fill the profile, so only that needs the limit.
+export function updateLink(
   prisma: PrismaClient,
   userId: string,
   id: string,
   changes: UpdateLinkInput,
 ): Promise<Link | null> {
-  const data = { originalUrl: changes.url, expiresAt: changes.expiresAt };
+  if (typeof changes.profileTitle !== "string") return writeLink(prisma, userId, id, changes);
+  return prisma.$transaction(async (tx) => {
+    await requireProfileRoom(tx, userId, id);
+    return writeLink(tx, userId, id, changes);
+  });
+}
+
+// Keeps the limit exact for simultaneous requests: locking the owner's row makes
+// their title changes run one at a time, and the count is a separate statement, so
+// it sees what the previous one committed. NO KEY UPDATE does not block creating
+// links. Links that have expired count, because their expiry can be extended.
+async function requireProfileRoom(tx: Prisma.TransactionClient, userId: string, id: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
+  // A missing or foreign link is reported as not found, whether or not there is room.
+  if ((await getLink(tx, userId, id)) === null) return;
+  const others = await tx.link.count({ where: { userId, profileTitle: { not: null }, id: { not: id } } });
+  if (others >= MAX_PROFILE_LINKS) throw new ProfileFullError();
+}
+
+// Writes only the fields given (Prisma skips undefined; null clears expiresAt or
+// profileTitle). The short code never changes. Then re-read, which is null if the
+// link was deleted in between.
+async function writeLink(
+  prisma: Prisma.TransactionClient,
+  userId: string,
+  id: string,
+  changes: UpdateLinkInput,
+): Promise<Link | null> {
+  const data = { originalUrl: changes.url, expiresAt: changes.expiresAt, profileTitle: changes.profileTitle };
   const { count } = await prisma.link.updateMany({ where: { id, userId }, data });
   if (count === 0) return null;
   return getLink(prisma, userId, id);
@@ -118,6 +153,7 @@ export function toLinkResponse(link: Link, publicBaseUrl: string): LinkResponse 
     shortUrl: `${publicBaseUrl}/${link.shortCode}`,
     originalUrl: link.originalUrl,
     expiresAt: link.expiresAt,
+    profileTitle: link.profileTitle,
     createdAt: link.createdAt,
   };
 }

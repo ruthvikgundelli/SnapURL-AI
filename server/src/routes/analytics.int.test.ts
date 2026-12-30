@@ -20,7 +20,7 @@ const RAW_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/53
 const NOT_FOUND = { error: "Link not found" };
 const TOO_MANY = { error: "Too many requests, please try again later" };
 const REPORT_KEYS = ["browsers", "devices", "link", "otherReferrerClicks", "range", "referrers", "series", "totals"];
-const LINK_KEYS = ["code", "createdAt", "expiresAt", "id", "originalUrl", "shortUrl"];
+const LINK_KEYS = ["code", "createdAt", "expiresAt", "id", "originalUrl", "profileTitle", "shortUrl"];
 
 // A user with a valid session cookie, created directly (as in links.int.test.ts).
 async function sessionCookieFor(prisma: PrismaClient, email: string): Promise<{ userId: string; cookie: string }> {

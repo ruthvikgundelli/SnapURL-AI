@@ -9,6 +9,7 @@ import {
   deleteLink,
   getLink,
   listLinks,
+  ProfileFullError,
   toLinkResponse,
   updateLink,
 } from "../links/link-service.js";
@@ -22,7 +23,7 @@ export const sendLinkNotFound = (res: Response) => res.status(404).json({ error:
 // /api/links routes: HTTP only (validation, status codes). The work happens in
 // link-service.ts. The CSRF guard in api-router.ts has already checked Origin,
 // and every route here requires a session. Creation is then rate-limited per
-// user, before the body is validated.
+// user, before the body is validated. Valid title changes have their own limit.
 export function createLinksRouter(deps: AppDeps): Router {
   const router = Router();
   const { publicBaseUrl } = deps.links;
@@ -32,6 +33,8 @@ export function createLinksRouter(deps: AppDeps): Router {
   // shortcut: counts live in this process's memory (reset on restart, not shared
   // between instances), like the auth limits; use a shared store if we run more than one instance (Milestone 7)
   const createsByUser = createRateLimiter({ limit: deps.links.createLimitPerMinute, windowMs: 60_000 });
+  // Showing, renaming and hiding on the profile, because showing takes a lock.
+  const titleChangesByUser = createRateLimiter({ limit: 30, windowMs: 60_000 });
 
   router.use(createRequireAuth(deps));
 
@@ -80,9 +83,18 @@ export function createLinksRouter(deps: AppDeps): Router {
     if (!linkIdParam.safeParse(req.params.id).success) return sendLinkNotFound(res);
     const parsed = updateBody.safeParse(req.body);
     if (!parsed.success) return sendInvalidBody(res, parsed.error);
-    const link = await updateLink(deps.prisma, req.user!.id, req.params.id, parsed.data);
-    if (link === null) return sendLinkNotFound(res);
-    res.json(toLinkResponse(link, publicBaseUrl));
+    if (parsed.data.profileTitle !== undefined) {
+      const allowance = titleChangesByUser.consume(req.user!.id);
+      if (!allowance.allowed) return sendTooManyRequests(res, allowance.retryAfterSeconds);
+    }
+    try {
+      const link = await updateLink(deps.prisma, req.user!.id, req.params.id, parsed.data);
+      if (link === null) return sendLinkNotFound(res);
+      res.json(toLinkResponse(link, publicBaseUrl));
+    } catch (error) {
+      if (!(error instanceof ProfileFullError)) throw error;
+      res.status(409).json({ error: error.message });
+    }
   });
 
   router.delete("/:id", async (req, res) => {
