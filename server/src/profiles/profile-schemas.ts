@@ -45,18 +45,36 @@ export const USERNAME_IN_ADDRESS = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/i;
 // to the text rules, which refuse it.
 const emptyToNull = (value: unknown) => (typeof value === "string" && /^ *$/.test(value) ? null : value);
 
+// The user and profile a form was loaded from, exactly as GET /api/profile returned
+// them. They are only compared, never saved, so the text rules don't apply here.
+const basedOnSchema = z
+  .object({
+    userId: z.uuid(),
+    profile: z
+      .object({
+        username: z.string(),
+        displayName: z.string().nullable(),
+        bio: z.string().nullable(),
+        isPublic: z.boolean(),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+
 // Body of PUT /api/profile. Every field is required, because a save replaces the
-// whole profile. .strict() refuses anything else, such as a user id or old usernames.
+// whole profile. .strict() refuses anything else, such as old usernames.
 //
-// Known limitation: the last save wins. A form loaded before another tab's save
-// would undo that save, and could make a private profile public again. The profile
-// editor must therefore fetch the latest profile before saving.
+// basedOn stops an outdated form from undoing a newer save, which could make a
+// private profile public again, and from saving into another user's account after
+// a different login in the same browser.
 export const saveProfileBody = z
   .object({
     username: usernameSchema,
     displayName: z.preprocess(emptyToNull, strictSingleLineText("Display name", 50).nullable()),
     bio: z.preprocess(emptyToNull, multiLineText("Bio", 300).nullable()),
     isPublic: z.boolean({ error: "isPublic must be true or false" }),
+    basedOn: basedOnSchema,
   })
   .strict();
 

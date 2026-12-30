@@ -51,12 +51,15 @@ describe("GET /api/profiles/:username (real snapurl_test database)", () => {
   }
 
   const view = (username: string) => request(app).get(`/api/profiles/${username}`);
-  const save = (who: Session, changes: object = {}) =>
-    request(app)
+  // Saves on top of whatever is stored, like a page that has just loaded the profile.
+  const save = async (who: Session, changes: object = {}) => {
+    const { userId, profile } = (await request(app).get("/api/profile").set("Cookie", who.cookie)).body;
+    return request(app)
       .put("/api/profile")
       .set("Origin", APP_ORIGIN)
       .set("Cookie", who.cookie)
-      .send({ username: "alice", displayName: null, bio: null, isPublic: true, ...changes });
+      .send({ username: "alice", displayName: null, bio: null, isPublic: true, basedOn: { userId, profile }, ...changes });
+  };
   const publish = (who: Session, username: string) => prisma.profile.create({ data: { userId: who.userId, username, isPublic: true } });
   const addLink = (who: Session, shortCode: string, data: object = {}) =>
     prisma.link.create({

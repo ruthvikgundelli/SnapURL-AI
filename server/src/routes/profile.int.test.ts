@@ -16,9 +16,11 @@ const AUTH: AuthConfig = {
   secureCookie: false,
 };
 const TAKEN = { error: "This username is already taken" };
+const CHANGED = { error: "Your profile has changed. Load it again before saving." };
 const TOO_MANY_NAMES = { error: "You can't add another username. You can still go back to an earlier one." };
 
 type Session = { userId: string; cookie: string };
+type BasedOn = { userId: string; profile: object | null };
 
 describe("GET and PUT /api/profile (real snapurl_test database)", () => {
   let prisma: PrismaClient;
@@ -55,9 +57,21 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
 
   const bodyWith = (changes: object = {}) => ({ username: "alice", displayName: null, bio: null, isPublic: false, ...changes });
   const get = (who: Session) => request(app).get("/api/profile").set("Cookie", who.cookie);
-  // .then() makes supertest send at once, so several calls really overlap.
-  const put = (who: Session, changes: object = {}) =>
-    request(app).put("/api/profile").set("Origin", APP_ORIGIN).set("Cookie", who.cookie).send(bodyWith(changes)).then((res) => res);
+  // What a page that has just loaded this user's profile would send back.
+  const loadedBy = async (who: Session): Promise<BasedOn> => ({
+    userId: who.userId,
+    profile: await prisma.profile.findUnique({
+      where: { userId: who.userId },
+      select: { username: true, displayName: true, bio: true, isPublic: true },
+    }),
+  });
+  // Based on what is stored now, unless the test says otherwise.
+  const put = async (who: Session, changes: object = {}, basedOn?: BasedOn) => {
+    const body = { ...bodyWith(changes), basedOn: basedOn ?? (await loadedBy(who)) };
+    return request(app).put("/api/profile").set("Origin", APP_ORIGIN).set("Cookie", who.cookie).send(body);
+  };
+  // Every profile row, with updated_at and the id of the transaction that wrote it.
+  const allRows = () => prisma.$queryRaw`SELECT *, xmin::text AS written_by FROM profiles ORDER BY user_id`;
   const stored = (who: Session) => prisma.profile.findUnique({ where: { userId: who.userId } });
   // A profile with a history, written directly.
   const seed = (who: Session, username: string, previousUsernames: string[] = []) =>
@@ -72,7 +86,7 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
       const res = await get(alice);
 
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ profile: null, links: [] });
+      expect(res.body).toEqual({ userId: alice.userId, profile: null, profileUrl: null, links: [] });
       expect(res.headers["cache-control"]).toBe("no-store");
     });
 
@@ -81,7 +95,9 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
+        userId: alice.userId,
         profile: { username: "alice", displayName: "Alice A.", bio: "One\nTwo", isPublic: true },
+        profileUrl: `${APP_ORIGIN}/u/alice`,
         links: [],
       });
       expect(res.headers["cache-control"]).toBe("no-store");
@@ -100,6 +116,9 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
 
     it.each([
       ["a missing field", { isPublic: undefined }, "isPublic"],
+      ["no basedOn", { basedOn: undefined }, "basedOn"],
+      ["a basedOn without its user", { basedOn: { profile: null } }, "basedOn.userId"],
+      ["a basedOn without its profile", { basedOn: { userId: "0190d6f6-0000-7000-8000-000000000001" } }, "basedOn.profile"],
       ["a reserved username", { username: "Admin" }, "username"],
       ["a non-ASCII username", { username: "\u212Aelvin" }, "username"],
       ["a NUL in the display name", { displayName: "secret\u0000" + "x" }, "displayName"],
@@ -117,7 +136,8 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
       await put(alice, { displayName: "Alice", bio: "I run." });
       const before = await stored(alice);
 
-      const res = await put(alice, changes);
+      const body = { ...bodyWith(), basedOn: await loadedBy(alice), ...changes };
+      const res = await request(app).put("/api/profile").set("Origin", APP_ORIGIN).set("Cookie", alice.cookie).send(body);
 
       expect(res.status).toBe(400);
       expect(res.body.error).toBe("Invalid request body");
@@ -162,7 +182,7 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
       expect([await stored(alice), await stored(bob)]).toEqual(before);
     });
 
-    it("keeps two users apart, and returns no email, name, id or old username", async () => {
+    it("keeps two users apart, and returns no email, name, foreign id or old username", async () => {
       await seed(alice, "alice", ["ally"]);
       await seed(bob, "bob", ["bobby"]);
       await prisma.link.create({ data: { userId: bob.userId, shortCode: "bobs", originalUrl: "https://bob.example/", profileTitle: "Bob's" } });
@@ -171,8 +191,13 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
       const read = await get(alice);
 
       for (const res of [saved, read]) {
-        expect(res.body).toEqual({ profile: { username: "alice", displayName: null, bio: "Mine", isPublic: false }, links: [] });
-        for (const secret of ["bob", "mail.example", "Private Name", "ally", alice.userId, "hash"]) {
+        expect(res.body).toEqual({
+          userId: alice.userId,
+          profile: { username: "alice", displayName: null, bio: "Mine", isPublic: false },
+          profileUrl: `${APP_ORIGIN}/u/alice`,
+          links: [],
+        });
+        for (const secret of ["bob", "mail.example", "Private Name", "ally", bob.userId, "hash"]) {
           expect(res.text.toLowerCase()).not.toContain(secret.toLowerCase());
         }
       }
@@ -202,7 +227,7 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
       await addLink("expired", { expiresAt: new Date(Date.now() - 1000) });
       const links = ["new", "tie-2", "tie-1", "old"].map(shown);
 
-      expect((await get(alice)).body).toEqual({ profile: null, links });
+      expect((await get(alice)).body).toMatchObject({ profile: null, links });
       expect((await put(alice)).body.links).toEqual(links);
     });
 
@@ -213,7 +238,10 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
         req.set("Cookie", alice.cookie).set("Host", "evil.example").set("X-Forwarded-Host", "evil.example");
 
       const read = await forge(request(app).get("/api/profile"));
-      const save = await forge(request(app).put("/api/profile").set("Origin", APP_ORIGIN)).send(bodyWith());
+      const save = await forge(request(app).put("/api/profile").set("Origin", APP_ORIGIN)).send({
+        ...bodyWith(),
+        basedOn: await loadedBy(alice),
+      });
 
       for (const res of [read, save]) {
         expect(res.status).toBe(200);
@@ -221,6 +249,132 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
         expect(res.body.links).toEqual([shown("blog")]);
         expect(res.text + JSON.stringify(res.headers)).not.toContain("evil.example");
       }
+    });
+  });
+
+  describe("the profile address", () => {
+    it("uses the configured origin, whatever the Host headers say", async () => {
+      const appOrigin = "https://snapurl.example";
+      const configured = createApp({
+        prisma,
+        auth: { ...AUTH, appOrigin },
+        links: { publicBaseUrl: PUBLIC_BASE_URL, createLimitPerMinute: 1000 },
+        clickBuffer: { record: () => {} },
+      });
+      const forge = (req: request.Test) =>
+        req
+          .set("Cookie", alice.cookie)
+          .set("Host", "evil.example")
+          .set("X-Forwarded-Host", "evil.example")
+          .set("X-Forwarded-Proto", "ftp")
+          .set("Forwarded", "host=evil.example");
+
+      const save = await forge(request(configured).put("/api/profile").set("Origin", appOrigin)).send({
+        ...bodyWith({ username: "Alice" }),
+        basedOn: await loadedBy(alice),
+      });
+      const read = await forge(request(configured).get("/api/profile"));
+
+      for (const res of [save, read]) {
+        expect(res.status).toBe(200);
+        expect(res.body.profileUrl).toBe("https://snapurl.example/u/alice");
+        expect(res.text + JSON.stringify(res.headers)).not.toContain("evil.example");
+      }
+    });
+  });
+
+  // A save says which account and profile its form was loaded from.
+  describe("a save based on something else", () => {
+    const LOADED = { username: "alice", displayName: "Alice", bio: "I run.", isPublic: true };
+    const expectRefused = (res: request.Response) => {
+      expect(res.status).toBe(412);
+      expect(res.body).toEqual(CHANGED);
+      expect(res.headers["cache-control"]).toBe("no-store");
+    };
+
+    it("refuses a form loaded by another user, and changes neither profile", async () => {
+      await seed(alice, "alice");
+      await seed(bob, "bob");
+      const before = await allRows();
+
+      expectRefused(await put(bob, { username: "alicia", bio: "Alice's text", isPublic: true }, await loadedBy(alice)));
+
+      expect(await allRows()).toEqual(before);
+    });
+
+    // Only the user id differs here: both profiles are null.
+    it("refuses a form loaded by another user when neither has a profile", async () => {
+      expectRefused(await put(bob, {}, await loadedBy(alice)));
+
+      expect(await prisma.profile.count()).toBe(0);
+    });
+
+    it("does not count another user's form towards either limit", async () => {
+      const aliceForm = await loadedBy(alice);
+      for (let i = 0; i < 11; i++) expectRefused(await put(bob, {}, aliceForm));
+
+      for (let i = 1; i <= 10; i++) expect((await put(bob, { username: "bob" })).status, `save ${i}`).toBe(200);
+      expect((await put(alice)).status).toBe(200);
+    });
+
+    it.each([
+      ["username", "alicia"],
+      ["displayName", "Alicia"],
+      ["displayName", null],
+      ["bio", "I swim."],
+      ["bio", null],
+      ["isPublic", false],
+    ])("refuses it when %s has become %j, and writes nothing", async (field, value) => {
+      await prisma.profile.create({ data: { userId: alice.userId, ...LOADED, [field]: value } });
+      const before = await allRows();
+
+      expectRefused(await put(alice, { ...LOADED, bio: "New" }, { userId: alice.userId, profile: LOADED }));
+
+      expect(await allRows()).toEqual(before);
+    });
+
+    it("refuses a first save when a profile exists, and an edit when none does", async () => {
+      expectRefused(await put(alice, LOADED, { userId: alice.userId, profile: LOADED }));
+      expect(await prisma.profile.count()).toBe(0);
+
+      await seed(alice, "alice");
+      const before = await allRows();
+      expectRefused(await put(alice, LOADED, { userId: alice.userId, profile: null }));
+      expect(await allRows()).toEqual(before);
+    });
+
+    it("accepts the profile exactly as GET returned it", async () => {
+      await put(alice, { username: "Alice", displayName: " Zoë 👋 ", bio: "One\r\n\r\nTwo", isPublic: true });
+      const { userId, profile } = (await get(alice)).body;
+
+      expect((await put(alice, { bio: "New" }, { userId, profile })).status).toBe(200);
+    });
+
+    it("accepts a profile that was changed and changed back", async () => {
+      await put(alice, LOADED);
+      const loaded = await loadedBy(alice);
+      await put(alice, { ...LOADED, isPublic: false });
+      await put(alice, LOADED);
+
+      expect((await put(alice, { ...LOADED, bio: "New" }, loaded)).status).toBe(200);
+    });
+
+    it("is not disturbed by a link's title", async () => {
+      await seed(alice, "alice");
+      const loaded = await loadedBy(alice);
+      const link = await prisma.link.create({ data: { userId: alice.userId, shortCode: "a-link", originalUrl: "https://example.com/" } });
+      const title = request(app).patch(`/api/links/${link.id}`).set("Origin", APP_ORIGIN).set("Cookie", alice.cookie);
+      expect((await title.send({ profileTitle: "Shown" })).status).toBe(200);
+
+      expect((await put(alice, { bio: "New" }, loaded)).status).toBe(200);
+    });
+
+    // So an outdated form doesn't learn which names exist.
+    it("is refused before the username is looked up", async () => {
+      await seed(alice, "alice");
+      await seed(bob, "bob");
+
+      expectRefused(await put(alice, { username: "bob" }, { userId: alice.userId, profile: null }));
     });
   });
 
@@ -352,6 +506,53 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
       expect([await names(alice), await names(bob)]).toEqual([["alice", []], ["bob", []]]);
     });
 
+    // The form was loaded while the profile was public. The change commits after the
+    // request has started, so only a comparison made after the wait can notice it.
+    it("keeps a profile private when that was saved while an older form waited", async () => {
+      await prisma.profile.create({ data: { userId: alice.userId, username: "alice", isPublic: true } });
+      const loaded = await loadedBy(alice);
+
+      const [res] = await whileHeld(
+        (tx) => holdOwner(tx, alice),
+        1,
+        () => [put(alice, { bio: "New", isPublic: true }, loaded)],
+        (tx) => tx.profile.update({ where: { userId: alice.userId }, data: { isPublic: false } }),
+      );
+
+      expect(res!.status).toBe(412);
+      expect(res!.body).toEqual(CHANGED);
+      expect(await stored(alice)).toMatchObject({ isPublic: false, bio: null });
+    });
+
+    it("accepts only one of two saves based on the same profile", async () => {
+      await seed(alice, "alice");
+      const loaded = await loadedBy(alice);
+
+      const responses = await whileHeld((tx) => holdOwner(tx, alice), 2, () => [
+        put(alice, { bio: "First" }, loaded),
+        put(alice, { bio: "Second" }, loaded),
+      ]);
+
+      expect(statusCounts(responses)).toEqual({ 200: 1, 412: 1 });
+      expect((await stored(alice))?.bio).toBe(responses.find((res) => res.status === 200)?.body.profile.bio);
+    });
+
+    // The comparison comes before the lock for all username changes, so an outdated
+    // form never waits for it or holds up other users.
+    it("refuses an outdated rename without waiting for other users' username changes", async () => {
+      await seed(alice, "alice");
+
+      const [waited] = await whileHeld(
+        holdUsernames,
+        1,
+        () => [put(bob, { username: "bob" })],
+        async () => expect((await put(alice, { username: "nova" }, { userId: alice.userId, profile: null })).status).toBe(412),
+      );
+
+      expect(waited!.status).toBe(200);
+      expect(await names(alice)).toEqual(["alice", []]);
+    });
+
     it("lets a user with 3 names add only one of two new ones", async () => {
       await seed(alice, "alice", ["one", "two"]);
 
@@ -360,20 +561,21 @@ describe("GET and PUT /api/profile (real snapurl_test database)", () => {
         put(alice, { username: "four" }),
       ]);
 
-      expect(statusCounts(responses)).toEqual({ 200: 1, 409: 1 });
-      expect(responses.find((res) => res.status === 409)?.body).toEqual(TOO_MANY_NAMES);
+      // The second one is refused as outdated, before the limit of names is reached.
+      expect(statusCounts(responses)).toEqual({ 200: 1, 412: 1 });
       const added = responses.find((res) => res.status === 200)?.body.profile.username;
       expect(await names(alice)).toEqual([added, ["one", "two", "alice"]]);
     });
 
-    it("accepts two first saves by one user, and keeps the first name as an old one", async () => {
+    it("accepts only one of two first saves by one user", async () => {
       const responses = await whileHeld((tx) => holdOwner(tx, alice), 2, () => [
         put(alice, { username: "one" }),
         put(alice, { username: "two" }),
       ]);
 
-      expect(statusCounts(responses)).toEqual({ 200: 2 });
-      expect([["one", ["two"]], ["two", ["one"]]]).toContainEqual(await names(alice));
+      expect(statusCounts(responses)).toEqual({ 200: 1, 412: 1 });
+      const saved = responses.find((res) => res.status === 200)?.body.profile.username;
+      expect(await names(alice)).toEqual([saved, []]);
     });
 
     it("saves without waiting for other users' username changes when the name stays the same", async () => {

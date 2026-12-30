@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { RESERVED_SEGMENTS } from "../routes/reserved-paths.js";
 import { saveProfileBody, USERNAME_IN_ADDRESS } from "./profile-schemas.js";
 
-const VALID = { username: "alice", displayName: "Alice", bio: "I run.", isPublic: true };
+const PROFILE = { username: "alice", displayName: "Alice", bio: null, isPublic: false };
+const BASED_ON = { userId: "0190d6f6-0000-7000-8000-000000000001", profile: PROFILE };
+const VALID = { username: "alice", displayName: "Alice", bio: "I run.", isPublic: true, basedOn: BASED_ON };
 const issuesOf = (input: unknown) =>
   saveProfileBody.safeParse(input).error?.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })) ??
   [];
@@ -104,7 +106,7 @@ describe("saveProfileBody", () => {
     ]);
   });
 
-  it.each(["username", "displayName", "bio", "isPublic"] as const)("requires %s", (key) => {
+  it.each(["username", "displayName", "bio", "isPublic", "basedOn"] as const)("requires %s", (key) => {
     const { [key]: _left, ...rest } = VALID;
     expect(issuesOf(rest).map((issue) => issue.path)).toEqual([key]);
   });
@@ -115,6 +117,36 @@ describe("saveProfileBody", () => {
 
   it.each(["userId", "previousUsernames", "links"])("refuses the unknown field %s", (key) => {
     expect(issuesOf({ ...VALID, [key]: [] }).map((issue) => issue.path)).toEqual([""]);
+  });
+
+  describe("basedOn", () => {
+    const paths = (basedOn: unknown) => issuesOf({ ...VALID, basedOn }).map((issue) => issue.path);
+
+    it("accepts null as the profile, for the first save", () => {
+      expect(saveProfileBody.parse({ ...VALID, basedOn: { ...BASED_ON, profile: null } }).basedOn.profile).toBeNull();
+    });
+
+    // It is only compared, so it must arrive exactly as it was sent out.
+    it("keeps the profile as it is, without cleaning it up", () => {
+      const profile = { username: " Admin ", displayName: " ", bio: "One\r\nTwo ", isPublic: true };
+      expect(saveProfileBody.parse({ ...VALID, basedOn: { ...BASED_ON, profile } }).basedOn.profile).toEqual(profile);
+    });
+
+    it.each([
+      ["null", null, "basedOn"],
+      ["no user id", { profile: null }, "basedOn.userId"],
+      ["a malformed user id", { userId: "alice", profile: null }, "basedOn.userId"],
+      ["no profile", { userId: BASED_ON.userId }, "basedOn.profile"],
+      ["an extra field", { ...BASED_ON, links: [] }, "basedOn"],
+      ["an extra profile field", { ...BASED_ON, profile: { ...PROFILE, previousUsernames: [] } }, "basedOn.profile"],
+    ])("refuses %s", (_label, basedOn, path) => {
+      expect(paths(basedOn)).toEqual([path]);
+    });
+
+    it.each(["username", "displayName", "bio", "isPublic"] as const)("requires %s in the profile", (key) => {
+      const { [key]: _left, ...rest } = PROFILE;
+      expect(paths({ ...BASED_ON, profile: rest })).toEqual([`basedOn.profile.${key}`]);
+    });
   });
 });
 

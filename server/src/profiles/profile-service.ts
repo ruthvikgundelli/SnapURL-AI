@@ -23,7 +23,14 @@ export class TooManyUsernamesError extends Error {
   }
 }
 
-// Only these columns are returned: never the user id or the old usernames.
+export class ProfileChangedError extends Error {
+  constructor() {
+    super("Your profile has changed. Load it again before saving.");
+    this.name = "ProfileChangedError";
+  }
+}
+
+// Only these columns are returned: never the old usernames.
 const OWNER_FIELDS = { username: true, displayName: true, bio: true, isPublic: true } as const;
 export type OwnerProfile = Pick<Profile, keyof typeof OWNER_FIELDS>;
 
@@ -60,17 +67,32 @@ export async function getPublicProfile(prisma: PrismaClient, name: string, publi
 }
 
 // Creates or replaces the whole profile. Locking the owner's row makes their own
-// saves run one at a time, so each one sees the usernames the previous one left.
-export async function saveProfile(prisma: PrismaClient, userId: string, input: SaveProfileInput): Promise<OwnerProfile> {
+// saves run one at a time, so each one sees the profile the previous one left.
+//
+// Locks are always taken in this order: the owner's row in users, then the lock for
+// username changes, then the profile's row. The comparison needs no lock of its own.
+// It must stay after the first lock, or a save could change the profile in between.
+export async function saveProfile(
+  prisma: PrismaClient,
+  userId: string,
+  { basedOn, ...input }: SaveProfileInput,
+): Promise<OwnerProfile> {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR NO KEY UPDATE`;
     const current = await tx.profile.findUnique({ where: { userId } });
+    if (!isSameProfile(current, basedOn.profile)) throw new ProfileChangedError();
     const data =
       current?.username === input.username
         ? input
         : { ...input, previousUsernames: await takeUsername(tx, userId, current, input.username) };
     return tx.profile.upsert({ where: { userId }, create: { ...data, userId }, update: data, select: OWNER_FIELDS });
   });
+}
+
+// Compares everything the owner can see and change. Null means no profile yet.
+function isSameProfile(current: OwnerProfile | null, loaded: OwnerProfile | null): boolean {
+  if (current === null || loaded === null) return current === loaded;
+  return (Object.keys(OWNER_FIELDS) as (keyof OwnerProfile)[]).every((field) => current[field] === loaded[field]);
 }
 
 // Checks that the user may take the name, and returns their new list of old names:
