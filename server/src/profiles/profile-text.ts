@@ -23,3 +23,30 @@ export function singleLineText(label: string, maxLength: number) {
     })
     .refine((value) => VISIBLE.test(value), { error: `${label} must have at least one visible character` });
 }
+
+// singleLineText for the display name. It checks the characters before trimming,
+// because trimming would silently remove a tab or line break at either end.
+export function strictSingleLineText(label: string, maxLength: number) {
+  return z
+    .string({ error: `${label} must be text` })
+    .refine((value) => !UNSAFE.test(value), {
+      error: `${label} must not contain line breaks, control characters or text-direction characters`,
+    })
+    .pipe(singleLineText(label, maxLength));
+}
+
+// Text with line breaks, stored with LF only, then trimmed. Everything else that
+// strictSingleLineText refuses is refused here too, tabs included. The characters
+// are checked before trimming here as well.
+export function multiLineText(label: string, maxLength: number) {
+  return z
+    .string({ error: `${label} must be text` })
+    .overwrite((value) => value.replace(/\r\n?/g, "\n"))
+    .refine((value) => !UNSAFE.test(value.replaceAll("\n", "")), {
+      error: `${label} must not contain tabs, control characters or text-direction characters`,
+      abort: true,
+    })
+    .trim()
+    .max(maxLength, { error: `${label} must be at most ${maxLength} characters`, abort: true })
+    .refine((value) => VISIBLE.test(value), { error: `${label} must have at least one visible character` });
+}
