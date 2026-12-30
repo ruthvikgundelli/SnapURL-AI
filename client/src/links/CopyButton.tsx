@@ -3,7 +3,8 @@ import { errorStyle } from '../form-errors.ts'
 
 const COPIED_MS = 3000
 
-export function CopyButton({ shortUrl }: { shortUrl: string }) {
+// `label` names the field to copy from by hand, when copying fails.
+export function CopyButton({ shortUrl, label = 'Short URL' }: { shortUrl: string; label?: string }) {
   // A new object for every attempt, so a second copy restarts the timer.
   const [result, setResult] = useState<{ copied: boolean } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -49,7 +50,7 @@ export function CopyButton({ shortUrl }: { shortUrl: string }) {
             ref={inputRef}
             readOnly
             value={shortUrl}
-            aria-label={`Short URL ${shortUrl}`}
+            aria-label={`${label} ${shortUrl}`}
             className="w-full rounded-md border border-slate-500 bg-white px-3 py-2 text-sm text-slate-900"
           />
         </>

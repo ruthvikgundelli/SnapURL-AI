@@ -384,9 +384,10 @@ describe('header', () => {
     expect(isLoggedIn()).toBe(false)
     await me.send(loggedIn())
     expect(await findLogout()).toBeTruthy()
-    expect(linkNames()).toEqual(['SnapURL-AI', 'Dashboard', 'My Links'])
+    expect(linkNames()).toEqual(['SnapURL-AI', 'Dashboard', 'My Links', 'Profile'])
     expect(header().getByRole('link', { name: 'Dashboard' }).getAttribute('href')).toBe('/dashboard')
     expect(header().getByRole('link', { name: 'My Links' }).getAttribute('href')).toBe('/links')
+    expect(header().getByRole('link', { name: 'Profile' }).getAttribute('href')).toBe('/profile')
   })
 
   it.each([

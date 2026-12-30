@@ -70,6 +70,7 @@ export function Layout() {
           <>
             <Link to="/dashboard" className={linkStyle}>Dashboard</Link>
             <Link to="/links" className={linkStyle}>My Links</Link>
+            <Link to="/profile" className={linkStyle}>Profile</Link>
             <button onClick={logOut} disabled={sending} className={`${linkStyle} disabled:opacity-60`}>
               Log out on all devices
             </button>

@@ -48,6 +48,19 @@ export type AnalysisView = {
   } | null
 }
 
+export type Profile = { username: string; displayName: string | null; bio: string | null; isPublic: boolean }
+// destination is the host the link leads to, or null if the server can't tell.
+export type ProfileLink = { title: string; shortUrl: string; destination: string | null }
+// userId is the account that is logged in now, which another tab can change.
+export type OwnProfile = {
+  userId: string
+  profile: Profile | null // null until the first save
+  profileUrl: string | null
+  links: ProfileLink[]
+}
+// A save names what its form was loaded from. The server answers 412 if that is no longer true.
+export type SaveProfile = Profile & { basedOn: Pick<OwnProfile, 'userId' | 'profile'> }
+
 export type Issue = { path: string; message: string }
 
 // Every failed call throws this, except an aborted one.
@@ -100,12 +113,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   throw toApiError(res, body)
 }
 
-const post = <T>(path: string, body: unknown) =>
+const send = <T>(method: 'POST' | 'PUT', path: string, body: unknown) =>
   request<T>(path, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
+
+const post = <T>(path: string, body: unknown) => send<T>('POST', path, body)
 
 const analyticsParams = ({ timeZone, days, interval }: AnalyticsQuery) =>
   new URLSearchParams({ timeZone, days: String(days), interval })
@@ -133,3 +148,6 @@ export const getAccountAnalytics = (query: AnalyticsQuery, signal?: AbortSignal)
   request<AccountReport>(`/api/analytics?${analyticsParams(query)}`, { signal })
 export const getLinkAnalytics = (id: string, query: AnalyticsQuery, signal?: AbortSignal) =>
   request<LinkReport>(`/api/analytics/links/${encodeURIComponent(id)}?${analyticsParams(query)}`, { signal })
+
+export const getProfile = (signal?: AbortSignal) => request<OwnProfile>('/api/profile', { signal })
+export const saveProfile = (input: SaveProfile) => send<OwnProfile>('PUT', '/api/profile', input)

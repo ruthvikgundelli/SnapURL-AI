@@ -7,6 +7,7 @@ import { LandingPage } from './pages/LandingPage.tsx'
 import { LinksPage } from './pages/LinksPage.tsx'
 import { LoginPage } from './pages/LoginPage.tsx'
 import { NotFoundPage } from './pages/NotFoundPage.tsx'
+import { ProfilePage } from './pages/ProfilePage.tsx'
 import { RegisterPage } from './pages/RegisterPage.tsx'
 
 function PageLoadError() {
@@ -51,6 +52,7 @@ function App() {
         <Route element={<RequireSession />}>
           <Route path="/dashboard" element={<Suspense fallback={loading}><DashboardPage /></Suspense>} />
           <Route path="/links" element={<LinksPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
           <Route path="/links/:id/analytics" element={<Suspense fallback={loading}><LinkAnalyticsPage /></Suspense>} />
         </Route>
         <Route path="*" element={<NotFoundPage />} />

@@ -326,6 +326,7 @@ describe('page titles', () => {
     ['registration while the session is checked', '/register', noAnswer, 'Create an account | SnapURL-AI'],
     ['the dashboard', '/dashboard', loggedIn, 'Dashboard | SnapURL-AI'],
     ['My Links', '/links', loggedIn, 'My Links | SnapURL-AI'],
+    ['the profile editor', '/profile', loggedIn, 'Profile | SnapURL-AI'],
     ['link analytics', '/links/l1/analytics', loggedIn, 'Link analytics | SnapURL-AI'],
     ['an unknown address', '/nope', loggedOut, 'Page not found | SnapURL-AI'],
     ['a private page while the session is checked', '/links', noAnswer, 'Checking your session | SnapURL-AI'],
@@ -338,6 +339,7 @@ describe('page titles', () => {
   it.each([
     ['/dashboard', 'Dashboard | SnapURL-AI'],
     ['/links', 'My Links | SnapURL-AI'],
+    ['/profile', 'Profile | SnapURL-AI'],
     ['/links/l1/analytics', 'Link analytics | SnapURL-AI'],
   ])('keeps the title of %s when its data fails to load', async (path, title) => {
     renderApp(path, loggedIn, serverError)
@@ -420,6 +422,7 @@ describe('focus after navigation', () => {
       '/api/analytics/links/a': () => Response.json({ ...report, link }),
       '/api/links/a': () => Response.json(link),
       '/api/links/a/analysis': () => Response.json({ enabled: true, analysis: null }),
+      '/api/profile': () => Response.json({ userId: user.id, profile: null, profileUrl: null, links: [] }),
     }
     vi.stubGlobal('fetch', vi.fn(async (url: string) => answers[url.split('?')[0]]()))
     window.history.replaceState(null, '', path)
@@ -460,6 +463,7 @@ describe('focus after navigation', () => {
 
   it.each([
     ['a header link', '/links', () => inHeader().findByRole('link', { name: 'Dashboard' }), 'Dashboard'],
+    ['the Profile link', '/links', () => inHeader().findByRole('link', { name: 'Profile' }), 'Profile'],
     ["a row's Analytics link", '/links', findRowLink, 'Link analytics'],
     ['a top link', '/dashboard', () => inMain().findByRole('link', { name: 'code-a' }), 'Link analytics'],
     ['the link out of "Page not found"', '/nope', () => inMain().findByRole('link'), 'SnapURL-AI'],
@@ -503,6 +507,7 @@ describe('focus after navigation', () => {
     ['/register', loggedOut, 'Create an account'],
     ['/dashboard', loggedIn, 'Dashboard'],
     ['/links', loggedIn, 'My Links'],
+    ['/profile', loggedIn, 'Profile'],
     ['/links/a/analytics', loggedIn, 'Link analytics'],
     ['/nope', loggedIn, 'Page not found'],
     ['/links', loggedOut, 'Log in'], // redirected
@@ -568,6 +573,7 @@ describe('focus after navigation', () => {
     ['Log in', '/login', loggedOut],
     ['Create account', '/register', loggedOut],
     ['Create link', '/links', loggedIn],
+    ['Save', '/profile', loggedIn],
     ['Refresh', '/dashboard', loggedIn],
     ['Retry', '/links', serverError], // the session check
   ])('outlines %s on %s clearly', async (name, path, me) => {

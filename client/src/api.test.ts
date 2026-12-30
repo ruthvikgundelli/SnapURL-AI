@@ -8,11 +8,13 @@ import {
   getLink,
   getLinkAnalytics,
   getMe,
+  getProfile,
   listLinks,
   login,
   logout,
   register,
   requestAnalysis,
+  saveProfile,
   setUnauthorizedHandler,
 } from './api.ts'
 
@@ -55,6 +57,7 @@ describe('requests', () => {
       '/api/analytics/links/a%2Fb?timeZone=Asia%2FKolkata&days=30&interval=day',
     ],
     ['getLink', () => getLink('a/b'), '/api/links/a%2Fb'],
+    ['getProfile', () => getProfile(), '/api/profile'],
     ['getAnalysis', () => getAnalysis('a/b'), '/api/links/a%2Fb/analysis'],
   ])('%s sends a GET to the right URL', async (_name, call, url) => {
     const fetchMock = stubFetch(() => Response.json({}))
@@ -76,6 +79,18 @@ describe('requests', () => {
     expect(init?.method).toBe('POST')
     expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
     expect(JSON.parse(String(init?.body))).toEqual(body)
+  })
+
+  it('saveProfile PUTs its input as JSON', async () => {
+    const profile = { username: 'alice', displayName: 'Alice', bio: null, isPublic: true }
+    const input = { ...profile, bio: 'New', basedOn: { userId: 'u1', profile } }
+    const fetchMock = stubFetch(() => Response.json({}))
+    await saveProfile(input)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/profile')
+    expect(init?.method).toBe('PUT')
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
+    expect(JSON.parse(String(init?.body))).toEqual(input)
   })
 
   it('requestAnalysis sends a POST without a body', async () => {
