@@ -1,8 +1,8 @@
 import type { Prisma, PrismaClient, Profile } from "../generated/prisma/client.js";
-import type { SaveProfileInput } from "./profile-schemas.js";
+import { USERNAME_IN_ADDRESS, type SaveProfileInput } from "./profile-schemas.js";
 
 // Business logic for profiles. Routes handle HTTP; this module handles the database.
-// The user id always comes from the session.
+// The user id always comes from the session, except in getPublicProfile.
 
 const MAX_PREVIOUS_USERNAMES = 3;
 // The key of the lock for username changes. Any fixed number works, as long as
@@ -33,9 +33,30 @@ export interface ProfileLink {
   destination: string | null;
 }
 
+// Everything a visitor sees.
+export interface PublicProfile {
+  username: string;
+  displayName: string | null;
+  bio: string | null;
+  links: ProfileLink[];
+}
+
 // Null until the first save.
 export function getOwnProfile(prisma: PrismaClient, userId: string): Promise<OwnerProfile | null> {
   return prisma.profile.findUnique({ where: { userId }, select: OWNER_FIELDS });
+}
+
+// What anyone may see, without a session. Null for a malformed, unknown or private
+// name alike, so callers cannot tell them apart. It reads only profiles and links.
+export async function getPublicProfile(prisma: PrismaClient, name: string, publicBaseUrl: string): Promise<PublicProfile | null> {
+  if (!USERNAME_IN_ADDRESS.test(name)) return null;
+  const profile = await prisma.profile.findFirst({
+    where: { username: name.toLowerCase(), isPublic: true },
+    select: { userId: true, username: true, displayName: true, bio: true },
+  });
+  if (profile === null) return null;
+  const { userId, ...fields } = profile; // the id finds the links and is never returned
+  return { ...fields, links: await listProfileLinks(prisma, userId, publicBaseUrl) };
 }
 
 // Creates or replaces the whole profile. Locking the owner's row makes their own

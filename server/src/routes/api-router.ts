@@ -7,6 +7,7 @@ import { createAuthRouter } from "./auth.js";
 import { createDatabaseHealthHandler, healthHandler } from "./health.js";
 import { createLinksRouter } from "./links.js";
 import { createProfileRouter, profileNoStore } from "./profile.js";
+import { createPublicProfileRouter, publicProfileHeaders } from "./public-profile.js";
 
 // Every API route, with paths relative to /api. createApp mounts this router
 // once, at API_PREFIX. Subrouters for later milestones (links, analytics, AI,
@@ -16,6 +17,7 @@ export function createApiRouter(deps: AppDeps): Router {
 
   // Only sets a header, and comes first so that a CSRF refusal has it too.
   api.use("/profile", profileNoStore);
+  api.use("/profiles", publicProfileHeaders);
   // Then CSRF: every POST/PUT/PATCH/DELETE under /api must come from APP_ORIGIN.
   api.use(createCsrfGuard(deps.auth.appOrigin));
 
@@ -30,6 +32,7 @@ export function createApiRouter(deps: AppDeps): Router {
   api.use("/links", createLinksRouter(deps));
   api.use("/analytics", createAnalyticsRouter(deps));
   api.use("/profile", createProfileRouter(deps));
+  api.use("/profiles", createPublicProfileRouter(deps));
 
   return api;
 }

@@ -65,5 +65,23 @@ describe("createRateLimiter", () => {
       expect(limiter.consume("c")).toEqual({ allowed: true });
       expect(limiter.consume("d").allowed).toBe(false); // "b" and "c" fill the map again
     });
+
+    // The settings of public profile views (public-profile.ts).
+    it("tracks 10,000 keys, refuses the next one without storing it, and recovers", () => {
+      const clock = fakeClock();
+      const limiter = createRateLimiter({ limit: 60, windowMs: 60_000, maxKeys: 10_000, now: clock.now });
+      for (let i = 0; i < 59; i++) limiter.consume("key-0");
+      for (let i = 1; i < 9_999; i++) limiter.consume(`key-${i}`);
+      clock.advance(1_000);
+
+      expect(limiter.consume("the 10,000th")).toEqual({ allowed: true });
+      for (let i = 0; i < 100; i++) expect(limiter.consume(`new-${i}`)).toEqual({ allowed: false, retryAfterSeconds: 59 });
+      expect(limiter.consume("key-0")).toEqual({ allowed: true }); // its 60th request
+      expect(limiter.consume("key-0")).toEqual({ allowed: false, retryAfterSeconds: 59 });
+      expect(limiter.consume("key-1")).toEqual({ allowed: true });
+
+      clock.advance(59_000);
+      expect(limiter.consume("new-0")).toEqual({ allowed: true });
+    });
   });
 });

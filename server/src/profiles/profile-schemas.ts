@@ -36,6 +36,11 @@ const usernameSchema = z
       }),
   );
 
+// A username in an address: the rules for saving one, in any letter case. It is
+// tested on the raw input, before lowercasing. Do not add flags: "u" would let "i"
+// match the Kelvin sign as a "k", and "m" would let "$" match before a line break.
+export const USERNAME_IN_ADDRESS = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/i;
+
 // Only spaces count as empty. Anything else, such as a tab or a line break, goes on
 // to the text rules, which refuse it.
 const emptyToNull = (value: unknown) => (typeof value === "string" && /^ *$/.test(value) ? null : value);

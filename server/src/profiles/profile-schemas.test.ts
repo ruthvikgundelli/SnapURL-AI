@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RESERVED_SEGMENTS } from "../routes/reserved-paths.js";
-import { saveProfileBody } from "./profile-schemas.js";
+import { saveProfileBody, USERNAME_IN_ADDRESS } from "./profile-schemas.js";
 
 const VALID = { username: "alice", displayName: "Alice", bio: "I run.", isPublic: true };
 const issuesOf = (input: unknown) =>
@@ -115,5 +115,47 @@ describe("saveProfileBody", () => {
 
   it.each(["userId", "previousUsernames", "links"])("refuses the unknown field %s", (key) => {
     expect(issuesOf({ ...VALID, [key]: [] }).map((issue) => issue.path)).toEqual([""]);
+  });
+});
+
+describe("USERNAME_IN_ADDRESS", () => {
+  it.each([
+    ["LF", "alice\n"],
+    ["CR", "alice\r"],
+    ["CRLF", "alice\r\n"],
+    ["a line separator", "alice\u2028"],
+    ["a paragraph separator", "alice\u2029"],
+    ["LF at the start", "\nalice"],
+    ["LF inside", "bob\nalice"],
+  ])("refuses a name with %s", (_label, name) => {
+    expect(USERNAME_IN_ADDRESS.test(name)).toBe(false);
+  });
+
+  it.each(["alice", "ALICE", "Alice-1", "abc", "ZZZ", "007", "a--b", "a".repeat(32)])("accepts %s", (name) => {
+    expect(USERNAME_IN_ADDRESS.test(name)).toBe(true);
+  });
+
+  it.each([
+    ["the Kelvin sign, which lowercases to k", "\u212Aelvin"],
+    ["the long s, which uppercases to S", "ali\u017Fe"],
+    ["a dotted capital I", "\u0130stanbul"],
+    ["an accented letter", "Álice"],
+    ["a Cyrillic letter", "\u0430lice"],
+    ["a full-width letter", "\uFF41lice"],
+    ["a zero-width space", "ali\u200bce"],
+  ])("refuses %s", (_label, name) => {
+    expect(USERNAME_IN_ADDRESS.test(name)).toBe(false);
+  });
+
+  // The two rules are written separately, so this keeps them the same. Saving also
+  // trims, and refuses reserved words; neither applies to an address.
+  it("agrees with the rules for saving a username", () => {
+    const characters = [...Array.from({ length: 0x3000 }, (_, i) => String.fromCharCode(i)), "\uFEFF", "\uFF41", "\ud800", "\u{1F600}"];
+    const values = [
+      ...Array.from({ length: 41 }, (_, length) => "a".repeat(length)),
+      ...characters.flatMap((c) => [`bz${c}9`, ...(/[\t-\r ]/.test(c) ? [] : [`${c}bz9`, `bz9${c}`])]),
+    ];
+    const disagreements = values.filter((name) => USERNAME_IN_ADDRESS.test(name) !== (usernameIssues(name).length === 0));
+    expect(disagreements.map((name) => JSON.stringify(name))).toEqual([]);
   });
 });
