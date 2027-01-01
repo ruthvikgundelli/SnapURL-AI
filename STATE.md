@@ -1,18 +1,45 @@
 # SnapURL-AI — Project State
 
-Last updated: 2027-01-02 · Branch: `feature/public-profiles`, from `feature/ai-analysis` at `eab63d9`; pushed to `origin/feature/public-profiles` at `d56f582` · `feature/ai-analysis` is pushed to `origin` at `eab63d9`: 47 commits ahead of `develop`, with no pull request and not merged · `develop` and `origin/develop` are both at `3916f13`
+Last updated: 2027-01-02
+
+## Current integration status
+
+Milestones 0–6 are integrated into `develop`. Milestones 0–3 were already on the branch. [PR #3](https://github.com/ruthvikgundelli/SnapURL-AI/pull/3) merged Milestones 4–6 from `feature/public-profiles` into `develop` on 2027-01-02 (IST).
+
+- Merge commit `378f5c93d3af5a6aa47aea97a8af8ab53d114c6d` preserved all 60 commits from source tip `653ae0677d39135b8456aca5fe6fc04cd4aad26c`. The diff covered 172 files (+34,053 / −373).
+- PR #2 was closed without merging because PR #3 included its changes. PR #1 (`develop` into `main`) remains open. This integration left `main` unchanged.
+
+**Milestone 7 deployment has not started.** Keep `GEMINI_API_KEY` unset. Gemini remains disabled. All four safeguards listed under Milestone 6 remain outstanding, so public profiles are not ready for unrestricted public launch.
 
 ## Milestones
 | # | Milestone | Status |
 |---|---|---|
-| 0 | Project foundation | Done |
-| 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Done, reviewed |
-| 2 | Authentication (register, login, logout, /me; sessions, CSRF guard, rate limits) | Done: Tasks 0–8 complete, independently reviewed |
-| 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
-| 4 | Analytics (M4A: API; M4B: minimal React frontend) | **Done** (2026-12-28), pushed with `feature/ai-analysis`, not merged: M4A (P0, A1–A9) and M4B (B1–B8, closed in `ec35d50`), with one accepted A8 exception (small-link 365-day target missed, not passed). Plan: `docs/MILESTONE-4-PLAN.md` |
-| 5 | AI link analysis | **Built, with AI turned off** (2026-12-30), pushed with `feature/ai-analysis`, not merged: C1–C9 and C11 done; C10 done except its live Gemini check, which is **on hold** until the question about Google's terms is resolved |
-| 6 | Public link profiles | **Complete locally, with two accepted gaps** (2027-01-02). The My Links title controls and the public page were not tested against the real server or with VoiceOver. **Not ready for public launch:** see the safeguards under "Milestone 6 progress" |
-| 7 | Deployment | Planned |
+| 0 | Project foundation | Complete and integrated into `develop` |
+| 1 | Database foundation (PostgreSQL 18, Prisma 7, users/links/clicks, /api/health/db) | Complete, reviewed and integrated |
+| 2 | Authentication (register, login, logout, /me, sessions, CSRF guard, rate limits) | Tasks 0–8 complete, independently reviewed and integrated |
+| 3 | Links, redirect and click recording (backend only) | **Complete** (2026-12-18) and integrated. MUST T1–T13 reviewed and live-checked. SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`). CONDITIONAL T17 decision retained — no cache |
+| 4 | Analytics API and minimal React frontend | **Complete** (2026-12-28) and integrated through PR #3. M4A (P0, A1–A9) and M4B (B1–B8, closed in `ec35d50`). A8 accepted exception — the small-link 365-day median was 72 ms, missing the target of under 50 ms. See `docs/MILESTONE-4-PLAN.md` |
+| 5 | AI link analysis | **Implemented** (2026-12-30) and integrated through PR #3. **Gemini disabled.** C1–C9 and C11 complete. C10 complete except for the live Gemini check, on hold pending clarification of Google's terms |
+| 6 | Public link profiles | **Implemented** (2027-01-02) and integrated through PR #3. Two accepted gaps remain — the My Links title controls and public page were not tested against the real server or with VoiceOver. **Unrestricted launch blocked** pending all four safeguards |
+| 7 | Deployment | **Planned. Not started.** |
+
+## Integration verification — PR #3
+
+Before integration, `feature/ai-analysis` at `eab63d9` was 47 commits ahead of `develop` at `3916f13`. The `feature/public-profiles` branch started at `eab63d9` and was first recorded as pushed at `d56f582`.
+
+Claude reviewed Milestones 4, 5 and 6 separately. Two regression tests reproduced the HTML extraction issues before the fix in `653ae06` and passed afterward. The fix preserves an empty first title and resumes visible text after a template containing mismatched heading tags.
+
+Graphify passed on `653ae06` with no new findings. The existing P2 finding about clearing the password after a failed sign-in was accepted as non-blocking for this merge. Claude assessed three earlier AI findings that Graphify did not recheck.
+
+| Check | Recorded result |
+|---|---|
+| Server unit tests after the fixes | 1,508/1,508 passed |
+| Client tests after the fixes | 616/616 passed |
+| Server typecheck after the fixes | Passed |
+| Server integration tests | 694/694 passed at `4dc230b`. No rerun after `653ae06` |
+| Merge verification | The merged file tree matched `653ae06` |
+
+These are recorded results, not a fresh test run on the merge commit. The performance exceptions, accessibility limitations, testing gaps, AI restrictions and launch safeguards below still apply.
 
 ## Milestone 1 verification
 
@@ -423,7 +450,7 @@ Plan (Revision 3): kept outside the repository. D1–D4 approved; Task 4 decisio
 ## Milestone 4 progress
 Plan (Revision 2, approved 2026-12-22): `docs/MILESTONE-4-PLAN.md`. Every branch, stage, commit, push, merge, install and seed or benchmark run needs its own approval.
 - Decisions (approved, not to be reopened): reports in the viewer's local time zone with UTC storage; a small built-in device and browser classifier; a minimal React frontend inside Milestone 4; live queries on `clicks`, with no cache and no totals table. The A8 performance targets are accepted as initial acceptance criteria.
-- PR #1 (`develop` into `main`, Milestones 0–3): open and not merged, head `3916f13` (checked 2026-12-28). Merging it is the developer's decision, using a merge commit.
+- On 2026-12-28, PR #1 (`develop` into `main`) was open at `3916f13` and covered Milestones 0–3. It now includes Milestones 0–6. Merging it still requires the developer's approval and a merge commit.
 - **P0** Cubot bot-filter fix (prerequisite, branch `fix/cubot-bot-filter`): done, `2db3ccf` "fix(clicks): count visits from Cubot phones"
   - `bot` became `(?<!cu)bot` in `BOT_PATTERN`, its test and `docs/analytics-policy.md`. Earlier Cubot visits were never stored, so they can't be recovered.
   - Baseline at `3916f13`: typecheck ✅, build ✅, unit 504/504 ✅, integration 110/110 ✅. The new tests failed before the fix (3 failed, 19 passed in `bot-filter.test.ts`).
@@ -500,7 +527,7 @@ Branch `feature/analytics-frontend`; its commits were pushed 2026-12-30 with `fe
 - No test catches the redirect to login adding an extra browser-history entry.
 - The timing of the logout warning's announcement needs further thought.
 
-- **Milestone 4 is closed** (`ec35d50`). Its commits are pushed but not merged; merging needs approval.
+- **Milestone 4 closed at `ec35d50`.** Its commits were pushed with `feature/ai-analysis` and integrated into `develop` through PR #3.
 
 ## Milestone 5 progress
 Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage, install, migration, commit, push and real Gemini call needs its own approval.
@@ -557,7 +584,7 @@ Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage
 - VoiceOver on the new section, Safari and a physical phone.
 - The C10 check left out short-link redirects and logout, because both write to the database.
 
-- **Next:** the developer decides about merging and resolving the question about Gemini's terms. Each needs its own approval.
+- **Integration complete.** PR #3 merged Milestone 5 into `develop`. Resolving the question about Gemini's terms still requires a separate decision. Keep Gemini disabled.
 
 ## Milestone 6 progress
 Plan (Revision 6, approved 2026-12-30): kept outside the repository. Every stage, migration, commit and push needs its own approval.
@@ -618,7 +645,7 @@ Plan (Revision 6, approved 2026-12-30): kept outside the repository. Every stage
 - Safari, a physical phone and touch input.
 - Opening `/u/:username` directly on the production host (Milestone 7).
 
-- **Next:** the developer decides about merging. This needs its own approval.
+- **Integration complete.** PR #3 merged Milestone 6 into `develop`. All four safeguards above remain outstanding before unrestricted public launch.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
