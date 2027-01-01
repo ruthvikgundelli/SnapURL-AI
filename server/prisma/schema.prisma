@@ -1,0 +1,142 @@
+// Prisma schema for SnapURL-AI.
+// The database URL is NOT stored here: Prisma 7 reads it from prisma.config.ts.
+
+// Generates the typed TypeScript client into src/generated/prisma (git-ignored).
+// ESM + ".js" import extensions match the server's NodeNext TypeScript setup.
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Table and column names are snake_case in PostgreSQL (@map / @@map) and
+// camelCase in TypeScript. IDs are time-ordered UUIDv7 values created by Prisma.
+//
+// Eleven CHECK constraints are NOT expressible here and live only in the
+// migration SQL: lowercase users.email, non-negative users.token_version,
+// lowercase links.short_code, clicks.country as two uppercase letters,
+// five on link_analyses (see its add_link_analyses migration), and two on
+// profiles (see its add_profiles migration).
+
+model User {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  email        String   @unique @db.VarChar(254)
+  // Only a password hash is ever stored (hashing arrives in Milestone 2).
+  passwordHash String   @map("password_hash")
+  name         String?  @db.VarChar(100)
+  tokenVersion Int      @default(0) @map("token_version")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  links        Link[]
+  profile      Profile?
+
+  @@map("users")
+}
+
+model Link {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  userId       String        @map("user_id") @db.Uuid
+  // Random codes and custom aliases share this column; stored lowercase.
+  shortCode    String        @unique @map("short_code") @db.VarChar(64)
+  originalUrl  String        @map("original_url")
+  // Null means the link never expires.
+  expiresAt    DateTime?     @map("expires_at") @db.Timestamptz(6)
+  // Shown on the owner's profile under this title; null means not shown.
+  profileTitle String?       @map("profile_title") @db.VarChar(80)
+  // Millisecond precision, matching JavaScript Date, so a list cursor built
+  // from a returned createdAt compares exactly with the stored value.
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clicks       Click[]
+  analysis     LinkAnalysis?
+
+  // Serves the owner's link list (newest first) and user lookups.
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("links")
+}
+
+// The owner's public page. Kept apart from users, so that public queries never
+// read the table with the email address and password hash.
+model Profile {
+  userId            String   @id @map("user_id") @db.Uuid
+  // Stored lowercase; same shape as a short code.
+  username          String   @unique @db.VarChar(32)
+  // At most 3 earlier usernames, oldest first. They stay reserved for this user.
+  previousUsernames String[] @default([]) @map("previous_usernames")
+  // users.name is never published; this one is written to be public.
+  displayName       String?  @map("display_name") @db.VarChar(50)
+  bio               String?  @db.VarChar(300)
+  isPublic          Boolean  @default(false) @map("is_public")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+// Privacy-light click record: no IP address column, by design.
+model Click {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  linkId    String   @map("link_id") @db.Uuid
+  clickedAt DateTime @default(now()) @map("clicked_at") @db.Timestamptz(6)
+  referrer  String?  @db.VarChar(2048)
+  userAgent String?  @map("user_agent") @db.VarChar(512)
+  // ISO 3166-1 alpha-2 country code, e.g. "IN".
+  country   String?  @db.Char(2)
+  link      Link     @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  // referrer and userAgent make the analytics breakdowns index-only scans.
+  @@index([linkId, clickedAt, referrer, userAgent], map: "clicks_link_id_clicked_at_idx")
+  @@map("clicks")
+}
+
+// One AI analysis job per link, together with its latest good result. A new
+// job keeps the old result, so status describes the job, not the result.
+model LinkAnalysis {
+  linkId       String    @id @map("link_id") @db.Uuid
+  // The destination captured when the owner asked; links.original_url may change later.
+  requestedUrl String    @map("requested_url")
+  // queued, running, succeeded or failed.
+  status       String    @default("queued")
+  attempts     Int       @default(0)
+  runAfter     DateTime  @default(now()) @map("run_after") @db.Timestamptz(6)
+  requestedAt  DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  // The current worker's claim; set only while running.
+  leaseToken   String?   @map("lease_token") @db.Uuid
+  leaseUntil   DateTime? @map("lease_until") @db.Timestamptz(6)
+  // Set only when failed.
+  errorCode    String?   @map("error_code")
+  // The result: these six are all set or all NULL. Prisma reads NULL topics as [].
+  summary      String?
+  category     String?
+  topics       String[]
+  resultUrl    String?   @map("result_url")
+  analysedAt   DateTime? @map("analysed_at") @db.Timestamptz(6)
+  model        String?
+  // NULL when Gemini did not report usage. Output includes thinking tokens.
+  inputTokens  Int?      @map("input_tokens")
+  outputTokens Int?      @map("output_tokens")
+  link         Link      @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  // Finds the next job that is due.
+  @@index([status, runAfter])
+  @@map("link_analyses")
+}
+
+// Daily AI usage. No foreign key, so deleting a link or user resets no limit.
+model AiUsageCounter {
+  // UTC date.
+  day   DateTime @db.Date
+  // "global" or a user ID.
+  scope String
+  count Int
+
+  @@id([day, scope])
+  @@map("ai_usage_counters")
+}

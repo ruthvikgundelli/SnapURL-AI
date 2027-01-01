@@ -1,0 +1,17 @@
+
+> snapurl-server@0.1.0 bench:analytics
+> env -u DEMO_PASSWORD tsx --env-file=.env.bench scripts/bench-analytics.ts time
+
+┌─────────┬─────────────────┬──────┬─────────┬──────────┬───────┬───────┬──────────┬──────────────────────────────────────────────────────────────────────┐
+│ (index) │ target          │ days │ firstMs │ medianMs │ minMs │ maxMs │ failures │ note                                                                 │
+├─────────┼─────────────────┼──────┼─────────┼──────────┼───────┼───────┼──────────┼──────────────────────────────────────────────────────────────────────┤
+│ 0       │ 'demo-survey'   │ 30   │ 47      │ 37       │ 29    │ 47    │ 0        │ 'small link (~40,000 clicks): target under 50 ms'                    │
+│ 1       │ 'demo-survey'   │ 365  │ 80      │ 72       │ 71    │ 80    │ 0        │ 'small link (~40,000 clicks): target under 50 ms'                    │
+│ 2       │ 'demo-idle'     │ 30   │ 13      │ 13       │ 9     │ 16    │ 0        │ 'idle baseline (0 clicks): no target, not used for the 50 ms target' │
+│ 3       │ 'demo-idle'     │ 365  │ 14      │ 14       │ 12    │ 29    │ 0        │ 'idle baseline (0 clicks): no target, not used for the 50 ms target' │
+│ 4       │ 'demo-launch'   │ 30   │ 106     │ 97       │ 94    │ 106   │ 0        │ 'busiest link: no target'                                            │
+│ 5       │ 'demo-launch'   │ 365  │ 237     │ 235      │ 233   │ 238   │ 0        │ 'busiest link: no target'                                            │
+│ 6       │ 'whole account' │ 30   │ 236     │ 206      │ 202   │ 236   │ 0        │ '1M-click account: target under 1.5 s'                               │
+│ 7       │ 'whole account' │ 365  │ 460     │ 456      │ 447   │ 466   │ 0        │ '1M-click account: target under 1.5 s'                               │
+└─────────┴─────────────────┴──────┴─────────┴──────────┴───────┴───────┴──────────┴──────────────────────────────────────────────────────────────────────┘
+{"mode":"time","runsPerRow":10,"rows":[{"target":"demo-survey","days":30,"firstMs":47,"medianMs":37,"minMs":29,"maxMs":47,"failures":0,"note":"small link (~40,000 clicks): target under 50 ms"},{"target":"demo-survey","days":365,"firstMs":80,"medianMs":72,"minMs":71,"maxMs":80,"failures":0,"note":"small link (~40,000 clicks): target under 50 ms"},{"target":"demo-idle","days":30,"firstMs":13,"medianMs":13,"minMs":9,"maxMs":16,"failures":0,"note":"idle baseline (0 clicks): no target, not used for the 50 ms target"},{"target":"demo-idle","days":365,"firstMs":14,"medianMs":14,"minMs":12,"maxMs":29,"failures":0,"note":"idle baseline (0 clicks): no target, not used for the 50 ms target"},{"target":"demo-launch","days":30,"firstMs":106,"medianMs":97,"minMs":94,"maxMs":106,"failures":0,"note":"busiest link: no target"},{"target":"demo-launch","days":365,"firstMs":237,"medianMs":235,"minMs":233,"maxMs":238,"failures":0,"note":"busiest link: no target"},{"target":"whole account","days":30,"firstMs":236,"medianMs":206,"minMs":202,"maxMs":236,"failures":0,"note":"1M-click account: target under 1.5 s"},{"target":"whole account","days":365,"firstMs":460,"medianMs":456,"minMs":447,"maxMs":466,"failures":0,"note":"1M-click account: target under 1.5 s"}]}

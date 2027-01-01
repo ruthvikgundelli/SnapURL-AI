@@ -1,0 +1,5 @@
+SnapURL-AI server listening on http://localhost:5050
+Received SIGTERM: no longer accepting connections; shutting down within 10000 ms...
+HTTP server closed; all requests finished.
+Click buffer drained: written 0; dropped: full 0, after retries 0, deleted links 0, on shutdown 0.
+Database client disconnected.
