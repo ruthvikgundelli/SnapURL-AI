@@ -20,6 +20,7 @@ const makeLink = (code: string, changes: Partial<Link> = {}): Link => ({
   shortUrl: `http://localhost:5050/${code}`,
   originalUrl: `https://example.com/${code}`,
   expiresAt: null,
+  profileTitle: null,
   createdAt: '2026-12-20T12:00:00.000Z',
   ...changes,
 })
@@ -34,13 +35,14 @@ const failure = (status: number, error: string, retryAfter?: string) => () =>
   Response.json({ error }, { status, headers: retryAfter ? { 'Retry-After': retryAfter } : {} })
 
 type Answer = () => Response | Promise<Response>
-type Answers = { me?: Answer; list?: Answer; create?: Answer }
+type Answers = { me?: Answer; list?: Answer; create?: Answer; change?: Answer }
 
 const LINKS = '/api/links'
 
 function answerFor(answers: Answers, url: string, method: string): Answer {
   if (url === '/api/auth/me') return answers.me ?? loggedIn
   if (url === LINKS && method === 'POST') return answers.create!
+  if (method === 'PATCH') return answers.change!
   return answers.list ?? emptyList
 }
 
@@ -57,9 +59,13 @@ function stubApi(answers: Answers = {}) {
   vi.stubGlobal('fetch', fetchMock)
   // StrictMode starts the first request twice and aborts the first one.
   const listCalls = () =>
-    fetchMock.mock.calls.filter(([url, init]) => url.startsWith(LINKS) && init?.method !== 'POST')
+    fetchMock.mock.calls.filter(([url, init]) => url.startsWith(LINKS) && (init?.method ?? 'GET') === 'GET')
   return {
     answers,
+    changes: () =>
+      fetchMock.mock.calls
+        .filter(([, init]) => !['GET', 'POST'].includes(init?.method ?? 'GET'))
+        .map(([url, init]) => [init?.method, url, JSON.parse(String(init?.body))]),
     createBodies: () =>
       fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(String(init?.body))),
     listCalls,
@@ -862,5 +868,165 @@ describe('copy', () => {
     await clickCopy()
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.getByText('Copied')).toBeTruthy()
+  })
+})
+
+describe('the title on the profile', () => {
+  const FULL = 'Your profile already shows 50 links. Remove one before adding another.'
+  const a = makeLink('a', { profileTitle: 'Title A' })
+  const b = makeLink('b')
+  const nameOf = (label: string, code: string) => `${label}: http://localhost:5050/${code}`
+  const pressIn = (code: string, label: string) => press(nameOf(label, code))
+  const titleField = (code: string) =>
+    screen.getByRole<HTMLInputElement>('textbox', { name: nameOf('Title on your profile', code) })
+  const typeTitle = (code: string, value: string) => fireEvent.change(titleField(code), { target: { value } })
+  const rowOf = (code: string) => within(shortLink(code).closest('li')!)
+  const changed = (link: Link) => () => Response.json(link)
+
+  async function open(answers: Answers = {}) {
+    const api = stubApi({ list: page([a, b], 'next+1'), ...answers })
+    renderLinks()
+    await findShortLink('a')
+    return api
+  }
+
+  it('updates only the changed row, with the link the server returned', async () => {
+    const newUrl = 'https://example.com/changed-elsewhere'
+    const { changes } = await open({ change: changed({ ...b, profileTitle: 'Title B', originalUrl: newUrl }) })
+    pressIn('b', 'Add to profile')
+    typeTitle('b', 'Title B')
+    pressIn('b', 'Save')
+
+    expect(await rowOf('b').findByText('On your profile: Title B')).toBeTruthy()
+    expect(rowOf('b').getByRole('link', { name: newUrl })).toBeTruthy()
+    expect(rowOf('a').getByText('On your profile: Title A')).toBeTruthy()
+    expect(rowCodes()).toEqual(['a', 'b'])
+    expect(document.activeElement).toBe(button(nameOf('Edit title', 'b')))
+    expect(changes()).toEqual([['PATCH', '/api/links/id-b', { profileTitle: 'Title B' }]])
+  })
+
+  it('keeps the link in the list when it leaves the profile', async () => {
+    const { changes } = await open({ change: changed({ ...a, profileTitle: null }) })
+    pressIn('a', 'Remove from profile')
+
+    await screen.findByRole('button', { name: nameOf('Add to profile', 'a') })
+    expect(rowCodes()).toEqual(['a', 'b'])
+    expect(changes()).toEqual([['PATCH', '/api/links/id-a', { profileTitle: null }]])
+  })
+
+  it('keeps the drafts of two rows apart, each with its own field', async () => {
+    await open()
+    pressIn('a', 'Edit title')
+    typeTitle('a', 'Draft A')
+    pressIn('b', 'Add to profile')
+    typeTitle('b', 'Draft B')
+
+    expect([titleField('a').value, titleField('b').value]).toEqual(['Draft A', 'Draft B'])
+    const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id)
+    expect(new Set(ids).size).toBe(ids.length)
+    pressIn('a', 'Cancel')
+    expect(titleField('b').value).toBe('Draft B')
+  })
+
+  it('a row can change while another one is still saving', async () => {
+    const slow = deferred()
+    const { answers } = await open({ change: slow.answer })
+    pressIn('a', 'Remove from profile')
+    answers.change = changed({ ...b, profileTitle: 'Title B' })
+    pressIn('b', 'Add to profile')
+    typeTitle('b', 'Title B')
+    pressIn('b', 'Save')
+    await rowOf('b').findByText('On your profile: Title B')
+    await slow.send(changed({ ...a, profileTitle: null })())
+
+    expect(button(nameOf('Add to profile', 'a'))).toBeTruthy()
+    expect(rowOf('b').getByText('On your profile: Title B')).toBeTruthy()
+    expect(document.activeElement).toBe(button(nameOf('Edit title', 'b')))
+  })
+
+  it('keeps a draft while more links load, and Load more still moves the focus to the first new link', async () => {
+    const { answers } = await open()
+    pressIn('b', 'Add to profile')
+    typeTitle('b', 'Draft B')
+    answers.list = page([makeLink('c')])
+    press('Load more')
+    await findShortLink('c')
+
+    expect(titleField('b').value).toBe('Draft B')
+    expect(document.activeElement).toBe(shortLink('c'))
+  })
+
+  it('leaves the focus in the field when the user goes back to a draft while more links load', async () => {
+    const { answers } = await open()
+    pressIn('b', 'Add to profile')
+    const more = deferred()
+    answers.list = more.answer
+    press('Load more')
+    titleField('b').focus()
+    typeTitle('b', 'Draft B')
+    await more.send(page([makeLink('c')])())
+
+    expect(rowCodes()).toEqual(['a', 'b', 'c'])
+    expect(titleField('b').value).toBe('Draft B')
+    expect(document.activeElement).toBe(titleField('b'))
+  })
+
+  it('a save that ends while more links load takes no focus from Load more, and is not undone by them', async () => {
+    const save = deferred()
+    const more = deferred()
+    const { answers } = await open({ change: save.answer })
+    pressIn('b', 'Add to profile')
+    typeTitle('b', 'Title B')
+    pressIn('b', 'Save')
+    answers.list = more.answer
+    press('Load more')
+    await save.send(changed({ ...b, profileTitle: 'Title B' })())
+    expect(document.activeElement).toBe(button('Loading…'))
+    await more.send(page([b, makeLink('c')])()) // b as it was before the save
+
+    expect(rowCodes()).toEqual(['a', 'b', 'c'])
+    expect(rowOf('b').getByText('On your profile: Title B')).toBeTruthy()
+    expect(document.activeElement).toBe(shortLink('c'))
+  })
+
+  it('a full profile keeps the draft, which can be saved after another link is removed', async () => {
+    const { answers } = await open({ change: failure(409, FULL) })
+    pressIn('b', 'Add to profile')
+    typeTitle('b', 'Title B')
+    pressIn('b', 'Save')
+    expect((await rowOf('b').findByRole('alert')).textContent).toBe(FULL)
+
+    answers.change = changed({ ...a, profileTitle: null })
+    pressIn('a', 'Remove from profile')
+    await rowOf('a').findByRole('button', { name: nameOf('Add to profile', 'a') })
+    expect(titleField('b').value).toBe('Title B')
+    answers.change = changed({ ...b, profileTitle: 'Title B' })
+    pressIn('b', 'Save')
+    expect(await rowOf('b').findByText('On your profile: Title B')).toBeTruthy()
+  })
+
+  it('notes an expired link that is on the profile', async () => {
+    const expiresAt = '2020-01-01T00:00:00.000Z'
+    await open({ list: page([{ ...a, expiresAt }, { ...b, expiresAt }, makeLink('c', { profileTitle: 'C' })]) })
+
+    expect(rowOf('a').getByText('Hidden while expired')).toBeTruthy()
+    expect(screen.getAllByText('Hidden while expired')).toHaveLength(1)
+  })
+
+  it('offers a new link to the profile', async () => {
+    await open({ create: created(makeLink('new')) })
+    fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://example.com/new' } })
+    press('Create link')
+    await findShortLink('new')
+    pressIn('new', 'Add to profile')
+
+    expect(document.activeElement).toBe(titleField('new'))
+  })
+
+  it('goes to login when the session has ended', async () => {
+    await open({ change: loggedOut })
+    pressIn('a', 'Remove from profile')
+
+    await waitFor(() => expect(window.location.pathname).toBe('/login'))
   })
 })

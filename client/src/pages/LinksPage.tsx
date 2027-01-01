@@ -4,6 +4,7 @@ import { ApiError, listLinks, type Link } from '../api.ts'
 import { errorStyle, userMessage } from '../form-errors.ts'
 import { CopyButton } from '../links/CopyButton.tsx'
 import { CreateLinkForm } from '../links/CreateLinkForm.tsx'
+import { ProfileTitleControl } from '../links/ProfileTitleControl.tsx'
 import { PageHeading } from '../PageHeading.tsx'
 
 type Status = { name: 'first-load' | 'loading' | 'ready' } | { name: 'error'; message: string }
@@ -86,6 +87,9 @@ function useLinks() {
   const addLink = (link: Link) =>
     setLinks((current) => (current.some(({ id }) => id === link.id) ? current : [link, ...current]))
 
+  const replaceLink = (link: Link) =>
+    setLinks((current) => current.map((old) => (old.id === link.id ? link : old)))
+
   return {
     links,
     status,
@@ -94,6 +98,7 @@ function useLinks() {
     moreRef,
     emptyRef,
     addLink,
+    replaceLink,
     ignoreStrayClick,
     loadMore: (event: MouseEvent) => load(event, nextCursor),
     retry: (event: MouseEvent) => load(event, request.cursor),
@@ -102,7 +107,7 @@ function useLinks() {
 
 const external = { target: '_blank', rel: 'noopener noreferrer' }
 
-function LinkRow({ link }: { link: Link }) {
+function LinkRow({ link, onChanged }: { link: Link; onChanged: (link: Link) => void }) {
   // The time the row first appeared; the label doesn't change while the page is open.
   const [now] = useState(() => Date.now())
   // The server also stops redirecting at exactly this moment.
@@ -132,12 +137,14 @@ function LinkRow({ link }: { link: Link }) {
         {expired && <span className="rounded-full bg-slate-200 px-2 py-0.5 font-medium text-slate-900">Expired</span>}
       </p>
       <CopyButton shortUrl={link.shortUrl} />
+      <ProfileTitleControl link={link} expired={expired} onChanged={onChanged} />
     </li>
   )
 }
 
 export function LinksPage() {
-  const { links, status, nextCursor, listRef, moreRef, emptyRef, addLink, ignoreStrayClick, loadMore, retry } = useLinks()
+  const { links, status, nextCursor, listRef, moreRef, emptyRef, addLink, replaceLink, ignoreStrayClick, loadMore, retry } =
+    useLinks()
   const loading = status.name === 'loading'
   const failed = status.name === 'error'
 
@@ -148,7 +155,7 @@ export function LinksPage() {
       <CreateLinkForm onCreated={addLink} />
       <ul ref={listRef} onClickCapture={ignoreStrayClick} className="flex flex-col gap-4">
         {links.map((link) => (
-          <LinkRow key={link.id} link={link} />
+          <LinkRow key={link.id} link={link} onChanged={replaceLink} />
         ))}
       </ul>
       <div role="status" className="text-slate-600">

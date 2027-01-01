@@ -15,6 +15,7 @@ import {
   register,
   requestAnalysis,
   saveProfile,
+  setProfileTitle,
   setUnauthorizedHandler,
 } from './api.ts'
 
@@ -91,6 +92,17 @@ describe('requests', () => {
     expect(init?.method).toBe('PUT')
     expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
     expect(JSON.parse(String(init?.body))).toEqual(input)
+  })
+
+  it.each(['My blog', null])('setProfileTitle PATCHes only the title: %j', async (title) => {
+    const fetchMock = stubFetch(() => Response.json({}))
+    await setProfileTitle('a/b', title)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/links/a%2Fb')
+    expect(init?.method).toBe('PATCH')
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
+    expect(JSON.parse(String(init?.body))).toEqual({ profileTitle: title })
   })
 
   it('requestAnalysis sends a POST without a body', async () => {

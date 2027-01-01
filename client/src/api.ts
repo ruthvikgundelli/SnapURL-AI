@@ -11,6 +11,7 @@ export type Link = {
   shortUrl: string
   originalUrl: string
   expiresAt: string | null
+  profileTitle: string | null // null: not on the profile
   createdAt: string
 }
 export type LinkPage = { links: Link[]; nextCursor: string | null }
@@ -113,7 +114,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   throw toApiError(res, body)
 }
 
-const send = <T>(method: 'POST' | 'PUT', path: string, body: unknown) =>
+const send = <T>(method: 'POST' | 'PUT' | 'PATCH', path: string, body: unknown) =>
   request<T>(path, {
     method,
     headers: { 'Content-Type': 'application/json' },
@@ -137,6 +138,9 @@ export const listLinks = (cursor: string | null, signal?: AbortSignal) =>
 export const getLink = (id: string, signal?: AbortSignal) =>
   request<Link>(`/api/links/${encodeURIComponent(id)}`, { signal })
 export const createLink = (input: { url: string; alias?: string }) => post<Link>('/api/links', input)
+// Shows the link on the owner's profile under this title; null takes it off.
+export const setProfileTitle = (id: string, profileTitle: string | null) =>
+  send<Link>('PATCH', `/api/links/${encodeURIComponent(id)}`, { profileTitle })
 
 const analysisPath = (linkId: string) => `/api/links/${encodeURIComponent(linkId)}/analysis`
 export const getAnalysis = (linkId: string, signal?: AbortSignal) =>

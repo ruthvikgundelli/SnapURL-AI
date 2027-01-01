@@ -33,6 +33,7 @@ const makeLink = (id: string): Link => ({
   shortUrl: `https://snap.example/${id}`,
   originalUrl: `https://example.com/${id}`,
   expiresAt: null,
+  profileTitle: null,
   createdAt: '2026-12-20T12:00:00.000Z',
 })
 const makeReport = (id: string, changes: Partial<LinkReport> = {}): LinkReport => ({

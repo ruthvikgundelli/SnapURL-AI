@@ -6,6 +6,7 @@ import { CopyButton } from '../links/CopyButton.tsx'
 import { PageHeading } from '../PageHeading.tsx'
 import { ProfileLinks } from '../profile/ProfileLinks.tsx'
 import { useProfile, type ProfileForm } from '../profile/useProfile.ts'
+import { watchNextPress } from '../second-press.ts'
 
 type FormError = { username?: string; displayName?: string; bio?: string; general?: string }
 
@@ -23,23 +24,6 @@ function toFormError(error: unknown): FormError {
   }
   return fields.username || fields.displayName || fields.bio ? fields : { general: userMessage(error) }
 }
-
-// Messages that appear or disappear move Save, so the second click of a double click can land beside it.
-// It must not take the focus or use another control, such as the public checkbox. Each listener handles
-// one event. A detail above 1 means that the event continues the click that began on Save.
-const once = { capture: true, once: true }
-const ignoreClick = (click: MouseEvent) => {
-  if (click.detail < 2) return
-  click.preventDefault()
-  click.stopPropagation()
-}
-const ignoreSecondPress = (press: MouseEvent) => {
-  if (press.detail < 2) return
-  press.preventDefault()
-  document.addEventListener('click', ignoreClick, once)
-  watchNextPress() // for a third click
-}
-const watchNextPress = () => document.addEventListener('mousedown', ignoreSecondPress, once)
 
 // A save puts the stored values into the form, so any difference is an edit made since.
 const isStored = (form: ProfileForm, stored: OwnProfile['profile'] | undefined) =>
