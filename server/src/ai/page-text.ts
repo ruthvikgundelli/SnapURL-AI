@@ -138,8 +138,8 @@ function readHtml(source: string, isOutOfTime: () => boolean) {
       if (parser.endIndex === openedAt && CLOSES_ITSELF.has(name)) hiding.close(name);
       if (STARTS_NEW_LINE.has(name) || EXCLUDED.has(name)) text.newLine();
       if (name === "title") {
+        titleIsDone ||= titleIsOpen;
         titleIsOpen = false;
-        titleIsDone ||= title.value() !== "";
       }
     },
     oncomment(comment) {
@@ -198,8 +198,13 @@ function hiddenElements() {
     close(name: string) {
       for (let at = open.length - 1; at >= 0; at--) {
         const inner = open[at]!;
-        if (inner.name === name) open.length = at;
-        if (inner.name === name || inner.hides || blocks(inner.name, name)) return;
+        // A heading end tag closes the nearest heading, even at a different
+        // level. Keep an excluded heading hidden until its own end tag.
+        if (inner.name === name || (!inner.hides && HEADINGS.has(name) && HEADINGS.has(inner.name))) {
+          open.length = at;
+          return;
+        }
+        if (inner.hides || blocks(inner.name, name)) return;
       }
     },
     isActive: () => open.length > 0,
@@ -208,7 +213,6 @@ function hiddenElements() {
 
 function blocks(inner: string, endTag: string): boolean {
   if (RAW_TEXT.has(inner)) return true;
-  if (HEADINGS.has(endTag) && HEADINGS.has(inner)) return true; // </h1> ends an <h2>
   if (endTag === "form") return !ENDS_WITH_FORM.has(inner);
   if (TABLE_PARTS.has(endTag)) return inner === "table";
   if (endTag === "li") return BLOCKS_LIST_ITEM_END.has(inner);

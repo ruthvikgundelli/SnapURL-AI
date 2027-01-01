@@ -59,6 +59,11 @@ describe("a normal page", () => {
 });
 
 describe("title and description", () => {
+  it("keeps an empty first title even when a later title has text", () => {
+    const page = `<title> </title><title>Second</title><p>${PADDING}</p>`;
+    expect(extracted(page)).toMatchObject({ title: "", text: PADDING });
+  });
+
   it("uses the first title and the first non-empty description", () => {
     const page = `<title>First</title><title>Second</title><meta name="description" content=" ">
       <meta name="description" content="Real"><meta name="description" content="Later"><p>${PADDING}</p>`;
@@ -77,6 +82,10 @@ describe("title and description", () => {
 });
 
 describe("excluded elements", () => {
+  it("resumes after a template containing a mismatched heading end tag", () => {
+    expect(textOf("<template><h2>x</h1></template>visible")).toBe("visible");
+  });
+
   const EXCLUDED =
     "script style noscript template svg nav footer aside button select textarea datalist label legend iframe object canvas audio video".split(" ");
 
