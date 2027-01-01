@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Issue, Profile, ProfileLink } from '../api.ts'
 import App from '../App.tsx'
 import { SessionProvider } from '../auth/SessionProvider.tsx'
@@ -121,7 +121,7 @@ const isPublic = () => screen.getByLabelText<HTMLInputElement>('Make my profile 
 const values = () => [username().value, displayName().value, bio().value, isPublic().checked]
 const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } })
 const main = () => within(screen.getByRole('main'))
-const saveButton = () => main().getByRole<HTMLButtonElement>('button', { name: /^(Save|Saving…)$/ })
+const saveButton = () => main().getByRole<HTMLButtonElement>('button', { name: /^(Save|Saving…|Saved)$/ })
 const pressSave = () => fireEvent.click(saveButton())
 const saved = () => screen.findByText('Profile saved.')
 const alertText = async () => (await screen.findByRole('alert')).textContent
@@ -157,6 +157,76 @@ describe('loading', () => {
     await page.send(ownProfile())
     expect(username().value).toBe('alice')
     expect(screen.queryByText('Loading your profile…')).toBeNull()
+  })
+
+  // VoiceOver says nothing when the region and its text appear together.
+  describe('the loading message', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    })
+
+    // Opens the page from My Links, so the clock stands still from the moment it starts loading.
+    const startLoading = async () => {
+      const page = deferred()
+      const view = renderPage('/links')
+      const link = await within(screen.getByRole('banner')).findByRole('link', { name: 'Profile' })
+      const respond = vi.mocked(fetch).getMockImplementation()!
+      const load = vi.fn(async () => (await page.answer()).clone())
+      vi.mocked(fetch).mockImplementation((url, init) => (url === '/api/profile' ? load() : respond(url, init)))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const started = vi.spyOn(globalThis, 'setTimeout')
+      const cancelled = vi.spyOn(globalThis, 'clearTimeout')
+      fireEvent.click(link)
+      // Not vi.getTimerCount(), because jsdom has timers of its own.
+      const pending = () =>
+        started.mock.results.filter(
+          ({ value }, i) => started.mock.calls[i][1] === 250 && !cancelled.mock.calls.some(([timer]) => timer === value),
+        ).length
+      return { page, view, load, pending }
+    }
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    const message = () => screen.queryByText('Loading your profile…')
+
+    it('comes after 250 ms, in a status region that was there before', async () => {
+      const { page, load } = await startLoading()
+      const region = main().getByRole('status')
+
+      expect(load).toHaveBeenCalled() // the request doesn't wait for the message
+      await wait(249)
+      expect(region.textContent).toBe('')
+      await wait(1)
+      expect(message()).toBe(region)
+      await page.send(ownProfile())
+      await wait(0)
+      expect(username().value).toBe('alice')
+      expect(message()).toBeNull()
+    })
+
+    it.each<[string, () => Response, () => HTMLElement]>([
+      ['loads', () => ownProfile(), username],
+      ['fails', () => failure(500, INTERNAL)(), () => screen.getByRole('alert')],
+    ])('never comes when the page %s sooner', async (_name, answer, result) => {
+      const { page, pending } = await startLoading()
+      expect(pending()).toBe(1)
+      await wait(200)
+      await page.send(answer())
+      await wait(0)
+
+      expect(result()).toBeTruthy()
+      expect(message()).toBeNull()
+      expect(pending()).toBe(0)
+      await wait(1000)
+      expect(message()).toBeNull()
+    })
+
+    it('leaves no timer behind when the page is removed', async () => {
+      const { view, pending } = await startLoading()
+      expect(pending()).toBe(1)
+      view.unmount()
+
+      expect(pending()).toBe(0)
+    })
   })
 
   it('starts empty and private without a profile, and shows no address', async () => {
@@ -338,7 +408,7 @@ describe('saving', () => {
     await saved()
     expect(puts).toHaveLength(1)
     expect(document.activeElement).toBe(button)
-    expect(button.textContent).toBe('Save')
+    expect(button.textContent).toBe('Saved')
   })
 
   // Browsers number quick repeated clicks in event.detail: 1, then 2 for the second click of a double click.
@@ -593,6 +663,83 @@ describe('saving', () => {
     pressSave()
 
     expect(screen.queryByText('Profile saved.')).toBeNull()
+  })
+
+  describe('the label of Save', () => {
+    const label = () => saveButton().textContent
+
+    it('says Saved after the first save and after later ones', async () => {
+      profiles['alice-id'] = null
+      await openPage()
+      type(username(), ' ALICE ') // the server stores another spelling
+      expect(label()).toBe('Save')
+      for (const count of [1, 2, 3]) {
+        const answer = deferred()
+        nextGet = answer.answer
+        pressSave()
+        expect(label()).toBe('Saving…')
+        await answer.send(ownProfile())
+        await saved()
+        expect(label()).toBe('Saved')
+        expect(puts).toHaveLength(count)
+      }
+    })
+
+    it.each<[string, () => void]>([
+      ['username', () => type(username(), 'alicia')],
+      ['display name', () => type(displayName(), 'Alicia')],
+      ['bio', () => type(bio(), '')],
+      ['checkbox', () => fireEvent.click(isPublic())],
+    ])('says Save again after an edit of the %s, and Saved once that is saved', async (_name, edit) => {
+      await openPage()
+      pressSave()
+      await saved()
+      edit()
+
+      expect(label()).toBe('Save')
+      pressSave()
+      await waitFor(() => expect(label()).toBe('Saved'))
+      expect(puts).toHaveLength(2)
+    })
+
+    it('says Save when something was typed during the save', async () => {
+      await openPage()
+      const answer = deferred()
+      nextPut = answer.answer
+      pressSave()
+      await waitFor(() => expect(puts).toHaveLength(1))
+      type(bio(), 'Typed later')
+      await answer.send(ownProfile())
+      await saved()
+
+      expect(label()).toBe('Save')
+    })
+
+    it.each<[string, Answer]>([
+      ['a taken name', failure(409, TAKEN)],
+      ['no connection', networkFailure],
+      ['a 500', failure(500, INTERNAL)],
+    ])('says Save after %s, even when an earlier save worked', async (_name, answer) => {
+      await openPage()
+      for (const before of ['Save', 'Saved']) {
+        expect(label()).toBe(before)
+        nextPut = answer
+        pressSave()
+        await waitFor(() => expect(nextPut).toBeNull()) // the request has arrived
+        await waitFor(() => expect(label()).toBe('Save'))
+        pressSave()
+        await saved()
+      }
+    })
+
+    it('says Save when the profile was changed elsewhere', async () => {
+      await openPage()
+      profiles['alice-id'] = { ...ALICE, bio: 'Changed elsewhere' }
+      pressSave()
+
+      expect(await alertText()).toBe(CHANGED)
+      expect(label()).toBe('Save')
+    })
   })
 })
 

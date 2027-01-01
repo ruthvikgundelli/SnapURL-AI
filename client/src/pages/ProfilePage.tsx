@@ -1,11 +1,11 @@
-import { useEffect, useRef, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, type OwnProfile } from '../api.ts'
 import { Field, TextAreaField } from '../Field.tsx'
 import { errorStyle, issueFor, userMessage } from '../form-errors.ts'
 import { CopyButton } from '../links/CopyButton.tsx'
 import { PageHeading } from '../PageHeading.tsx'
 import { ProfileLinks } from '../profile/ProfileLinks.tsx'
-import { useProfile } from '../profile/useProfile.ts'
+import { useProfile, type ProfileForm } from '../profile/useProfile.ts'
 
 type FormError = { username?: string; displayName?: string; bio?: string; general?: string }
 
@@ -41,11 +41,20 @@ const ignoreSecondPress = (press: MouseEvent) => {
 }
 const watchNextPress = () => document.addEventListener('mousedown', ignoreSecondPress, once)
 
+// A save puts the stored values into the form, so any difference is an edit made since.
+const isStored = (form: ProfileForm, stored: OwnProfile['profile'] | undefined) =>
+  form.username === stored?.username &&
+  form.displayName === (stored.displayName ?? '') &&
+  form.bio === (stored.bio ?? '') &&
+  form.isPublic === stored.isPublic
+
 function EditForm({ profile }: { profile: ReturnType<typeof useProfile> }) {
   const { own, form, change, saving, outcome, save, retried } = profile
   const formRef = useRef<HTMLFormElement>(null)
   const error: FormError = outcome?.name === 'failed' ? toFormError(outcome.error) : {}
   const savedName = own?.profile?.username
+  // VoiceOver stays silent when "Profile saved." comes back, but it announces a new label on the focused button.
+  const saveLabel = outcome?.name === 'saved' && isStored(form, own?.profile) ? 'Saved' : 'Save'
   const renaming = savedName !== undefined && form.username.trim().toLowerCase() !== savedName
 
   useEffect(() => {
@@ -121,7 +130,7 @@ function EditForm({ profile }: { profile: ReturnType<typeof useProfile> }) {
         onClick={(event) => event.detail > 1 && event.preventDefault()}
         className={buttonStyle}
       >
-        {saving ? 'Saving…' : 'Save'}
+        {saving ? 'Saving…' : saveLabel}
       </button>
       <p role="status" className="text-sm text-slate-600">{outcome?.name === 'saved' && 'Profile saved.'}</p>
       {/* Beside Save, because the top of the form can be out of sight on a phone. */}
@@ -160,6 +169,16 @@ function SavedProfile({ own: { profile, profileUrl, links } }: { own: OwnProfile
   )
 }
 
+// VoiceOver announces text that is added to a status region, but not a region that appears with its text.
+function LoadingStatus() {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), 250)
+    return () => clearTimeout(timer)
+  }, [])
+  return <p role="status" className="text-slate-600">{shown && 'Loading your profile…'}</p>
+}
+
 export function ProfilePage() {
   const profile = useProfile()
   const { load, retried, retry, own } = profile
@@ -168,7 +187,7 @@ export function ProfilePage() {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-10">
       <title>Profile | SnapURL-AI</title>
       <PageHeading>Profile</PageHeading>
-      {loading && !retried && <p role="status" className="text-slate-600">Loading your profile…</p>}
+      {loading && !retried && <LoadingStatus />}
       {load.name === 'error' && <p role="alert" className={errorStyle}>{userMessage(load.error)}</p>}
       {(load.name === 'error' || (loading && retried)) && (
         <button type="button" onClick={retry} aria-disabled={loading} className={buttonStyle}>
