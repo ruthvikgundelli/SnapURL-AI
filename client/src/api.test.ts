@@ -9,6 +9,7 @@ import {
   getLinkAnalytics,
   getMe,
   getProfile,
+  getPublicProfile,
   listLinks,
   login,
   logout,
@@ -59,6 +60,7 @@ describe('requests', () => {
     ],
     ['getLink', () => getLink('a/b'), '/api/links/a%2Fb'],
     ['getProfile', () => getProfile(), '/api/profile'],
+    ['getPublicProfile', () => getPublicProfile('a/b?c'), '/api/profiles/a%2Fb%3Fc'],
     ['getAnalysis', () => getAnalysis('a/b'), '/api/links/a%2Fb/analysis'],
   ])('%s sends a GET to the right URL', async (_name, call, url) => {
     const fetchMock = stubFetch(() => Response.json({}))

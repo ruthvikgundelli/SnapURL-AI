@@ -329,6 +329,7 @@ describe('page titles', () => {
     ['the profile editor', '/profile', loggedIn, 'Profile | SnapURL-AI'],
     ['link analytics', '/links/l1/analytics', loggedIn, 'Link analytics | SnapURL-AI'],
     ['an unknown address', '/nope', loggedOut, 'Page not found | SnapURL-AI'],
+    ['a public profile while it loads', '/u/alice', loggedOut, 'Loading profile | SnapURL-AI'],
     ['a private page while the session is checked', '/links', noAnswer, 'Checking your session | SnapURL-AI'],
     ['a private page when the session check fails', '/links', serverError, "Couldn't check your session | SnapURL-AI"],
   ])('names %s', async (_name, path, me, title) => {
@@ -350,6 +351,15 @@ describe('page titles', () => {
   it('names a link that does not exist', async () => {
     renderApp('/links/l1/analytics', loggedIn, linkMissing)
     await expectTitle('Link not found | SnapURL-AI')
+  })
+
+  it.each<[string, Answer, string]>([
+    ['a public profile', () => Response.json({ username: 'alice', displayName: 'Alice', bio: null, links: [] }), 'Alice (@alice) | SnapURL-AI'],
+    ['a profile that is not public', () => Response.json({ error: 'Profile not found' }, { status: 404 }), 'Profile not found | SnapURL-AI'],
+    ['a public profile that fails to load', serverError, "Couldn't load this profile | SnapURL-AI"],
+  ])('names %s', async (_name, answer, title) => {
+    renderApp('/u/alice', loggedOut, answer)
+    await expectTitle(title)
   })
 
   it('changes when the visitor moves to another page', async () => {
@@ -423,6 +433,7 @@ describe('focus after navigation', () => {
       '/api/links/a': () => Response.json(link),
       '/api/links/a/analysis': () => Response.json({ enabled: true, analysis: null }),
       '/api/profile': () => Response.json({ userId: user.id, profile: null, profileUrl: null, links: [] }),
+      '/api/profiles/alice': () => Response.json({ username: 'alice', displayName: 'Alice', bio: null, links: [] }),
     }
     vi.stubGlobal('fetch', vi.fn(async (url: string) => answers[url.split('?')[0]]()))
     window.history.replaceState(null, '', path)
@@ -491,6 +502,15 @@ describe('focus after navigation', () => {
     await findTitle('SnapURL-AI')
     await goInHistory(-1)
     await expectFocusOn('Page not found')
+  })
+
+  it('moves to the name on a public profile after Back', async () => {
+    open('/u/alice', loggedOut)
+    await findTitle('Alice')
+    activate(inHeader().getByRole('link', { name: 'SnapURL-AI' }))
+    await expectFocusOn('SnapURL-AI')
+    await goInHistory(-1)
+    await expectFocusOn('Alice')
   })
 
   it('moves to the login heading when the session has ended', async () => {

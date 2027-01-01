@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, type FormEvent } from 'react'
 import { ApiError, type OwnProfile } from '../api.ts'
 import { Field, TextAreaField } from '../Field.tsx'
 import { errorStyle, issueFor, userMessage } from '../form-errors.ts'
 import { CopyButton } from '../links/CopyButton.tsx'
+import { LoadingStatus } from '../LoadingStatus.tsx'
 import { PageHeading } from '../PageHeading.tsx'
 import { ProfileLinks } from '../profile/ProfileLinks.tsx'
 import { useProfile, type ProfileForm } from '../profile/useProfile.ts'
@@ -153,16 +154,6 @@ function SavedProfile({ own: { profile, profileUrl, links } }: { own: OwnProfile
   )
 }
 
-// VoiceOver announces text that is added to a status region, but not a region that appears with its text.
-function LoadingStatus() {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => setShown(true), 250)
-    return () => clearTimeout(timer)
-  }, [])
-  return <p role="status" className="text-slate-600">{shown && 'Loading your profile…'}</p>
-}
-
 export function ProfilePage() {
   const profile = useProfile()
   const { load, retried, retry, own } = profile
@@ -171,7 +162,7 @@ export function ProfilePage() {
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-10">
       <title>Profile | SnapURL-AI</title>
       <PageHeading>Profile</PageHeading>
-      {loading && !retried && <LoadingStatus />}
+      {loading && !retried && <LoadingStatus>Loading your profile…</LoadingStatus>}
       {load.name === 'error' && <p role="alert" className={errorStyle}>{userMessage(load.error)}</p>}
       {(load.name === 'error' || (loading && retried)) && (
         <button type="button" onClick={retry} aria-disabled={loading} className={buttonStyle}>

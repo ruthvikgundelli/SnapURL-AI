@@ -52,6 +52,8 @@ export type AnalysisView = {
 export type Profile = { username: string; displayName: string | null; bio: string | null; isPublic: boolean }
 // destination is the host the link leads to, or null if the server can't tell.
 export type ProfileLink = { title: string; shortUrl: string; destination: string | null }
+// What anyone may see of a public profile.
+export type PublicProfile = Omit<Profile, 'isPublic'> & { links: ProfileLink[] }
 // userId is the account that is logged in now, which another tab can change.
 export type OwnProfile = {
   userId: string
@@ -155,3 +157,6 @@ export const getLinkAnalytics = (id: string, query: AnalyticsQuery, signal?: Abo
 
 export const getProfile = (signal?: AbortSignal) => request<OwnProfile>('/api/profile', { signal })
 export const saveProfile = (input: SaveProfile) => send<OwnProfile>('PUT', '/api/profile', input)
+// Needs no login. Fails with 404 for a private profile as well as an unknown one.
+export const getPublicProfile = (username: string, signal?: AbortSignal) =>
+  request<PublicProfile>(`/api/profiles/${encodeURIComponent(username)}`, { signal })

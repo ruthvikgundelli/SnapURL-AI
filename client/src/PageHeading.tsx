@@ -18,8 +18,11 @@ export function PageHeadings({ children }: { children: ReactNode }) {
 
 const pageStyle = 'text-3xl font-bold tracking-tight text-slate-900'
 
+// keepFocus: the visitor has moved to another control, so the heading must not take focus from it.
+type Props = { children: ReactNode; className?: string; keepFocus?: boolean }
+
 // A page change doesn't move focus by itself, because the browser never loads a new page.
-export function PageHeading({ children, className = pageStyle }: { children: ReactNode; className?: string }) {
+export function PageHeading({ children, className = pageStyle, keepFocus = false }: Props) {
   const ref = useRef<HTMLHeadingElement>(null)
   const lastRef = useContext(LastHeading)
   const [, setShown] = useContext(HeadingShown)
@@ -28,20 +31,20 @@ export function PageHeading({ children, className = pageStyle }: { children: Rea
     if (!lastRef) return
     const last = lastRef.current
     // React can keep the same heading element for another page, so the address counts too.
-    if (last && (last.heading !== ref.current || last.pathname !== pathname)) ref.current?.focus()
+    if (!keepFocus && last && (last.heading !== ref.current || last.pathname !== pathname)) ref.current?.focus()
     lastRef.current = { heading: ref.current, pathname }
     setShown(true)
-  }, [lastRef, setShown, pathname])
+  }, [lastRef, setShown, pathname, keepFocus])
   return <h1 ref={ref} tabIndex={-1} className={className}>{children}</h1>
 }
 
 // The first heading doesn't take focus, so an alert announces the error. Later ones do take focus,
-// which reads them out, and an alert as well would say it twice.
-export function ErrorHeading(props: { children: ReactNode; className?: string }) {
+// which reads them out, and an alert as well would say it twice. With keepFocus, only an alert can.
+export function ErrorHeading(props: Props) {
   const [shown] = useContext(HeadingShown)
   const [isFirst] = useState(!shown) // kept from the first render, because this heading sets shown too
   return (
-    <div role={isFirst ? 'alert' : undefined}>
+    <div role={isFirst || props.keepFocus ? 'alert' : undefined}>
       <PageHeading {...props} />
     </div>
   )
