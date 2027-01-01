@@ -89,7 +89,7 @@ A logged-in user can turn a long URL into a short link and manage it. Anyone who
 - `links.created_at` changes from `TIMESTAMPTZ(6)` to `TIMESTAMPTZ(3)` (millisecond precision, decision D1), so pagination cursors round-trip exactly through JavaScript `Date`.
 - The init and token_version migrations are never edited.
 
-### M9. Definition of Done (CLAUDE.md)
+### M9. Definition of Done (project working rules)
 Tests first. Typecheck, unit tests, integration tests (`snapurl_test` only) and the build pass. Manual curl checks. README and `.env.example` updated. Shown for review before each commit.
 
 ## SHOULD — strengthens the redirect story; done after the MUST items

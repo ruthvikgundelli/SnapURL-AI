@@ -41,8 +41,8 @@ M4A can be reviewed and merged before M4B starts.
 
 ## Ground rules for every task
 - Tests first (red, then green). Smallest diff. Functions about 25 lines, files about 150.
-- Nothing is staged, committed, pushed or merged without your approval. Show the staged list and full diff first. No `Co-Authored-By`.
-- **Off-limits:** `frontend/` (including its deleted `.gitkeep`), `experiment/`, `HANDOFF.md`, `docs/PROJECT-OVERVIEW.md`. `CLAUDE.md` stays local.
+- Nothing is staged, committed, pushed or merged without your approval. Show the staged list and full diff first.
+- **Off-limits:** `frontend/` (including its deleted `.gitkeep`), `experiment/`, `HANDOFF.md`, `docs/PROJECT-OVERVIEW.md`. The working rules file stays local.
 - **Server check**, in `server/`: `npm run typecheck`, `npm run test:unit`, `npm run test:integration`, `npm run build`, then `git diff --check`. Expected: all exit 0 and no existing test lost. Last recorded baseline: 504 unit, 110 integration, at `e92c958`; P0 re-runs it. Remove `dist/` afterwards.
 - **Client check**, in `client/`: `npm run lint`, `npm run typecheck`, `npm test` (from B1), `npm run build`. Expected: all exit 0.
 - **Git:** creating a branch, staging, committing, pushing and merging each need your approval. No history changes. PR #1 is not merged or edited. Before A1, I ask which branch M4A starts from, because P0 may not be in `develop` yet.
@@ -206,7 +206,7 @@ Checked and needing no change: `server/package.json` (no `engines`), `docs/bench
 - **Approach:** in STATE.md, fix only current-status lines:
   - The header's "not pushed" and Milestone 3's final "Not pushed".
   - "Next: Milestone 4, not started" becomes in progress, linking to the plan.
-  - "See CLAUDE.md" says the file is local and not in the repository.
+  - The reference to the working rules says the file is local and not in the repository.
   - Record P0 and the PR #1 status. Dated history entries stay as written.
 - **Tests:** none (documentation only). **Edge case:** check `git log origin/develop` and PR #1 on the day; don't copy today's status.
 - **Verify:** `git diff --check` clean; only these two files changed.
@@ -330,7 +330,7 @@ Checked and needing no change: `server/package.json` (no `engines`), `docs/bench
 ## A9. M4A documentation
 - **Files:** modify `README.md`, `docs/analytics-policy.md`, `STATE.md`.
 - **Approach:**
-  - **README:** an Analytics section with endpoints, parameters, errors and a curl example; `analytics/` in the folder tree; the new scripts. Also fix lines already out of date: Authentication shown as "Planned", Zod as "environment variables" only, and `CLAUDE.md` listed in the tree.
+  - **README:** an Analytics section with endpoints, parameters, errors and a curl example; `analytics/` in the folder tree; the new scripts. Also fix lines already out of date: Authentication shown as "Planned", Zod as "environment variables" only, and a local-only file listed in the tree.
   - **Policy:** what reports show, "Direct or unknown", the category limits, no unique visitors or countries, and that owners never see raw User-Agents.
   - **STATE.md:** M4A results with real test counts and commit hashes.
 - **Verify:** run every new curl example; `git diff --check`. **Commit:** `docs: document analytics`
