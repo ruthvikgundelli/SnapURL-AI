@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2026-12-30 · Branch: `feature/ai-analysis`, from `feature/analytics-frontend` at `ec35d50` · Pushed to `origin/feature/ai-analysis` at `532cc91` (2026-12-30): 46 commits ahead of `develop`, with no pull request and not merged · `develop` and `origin/develop` are both at `3916f13`
+Last updated: 2027-01-02 · Branch: `feature/public-profiles`, from `feature/ai-analysis` at `eab63d9`; local only, not pushed · `feature/ai-analysis` is pushed to `origin` at `eab63d9`: 47 commits ahead of `develop`, with no pull request and not merged · `develop` and `origin/develop` are both at `3916f13`
 
 ## Milestones
 | # | Milestone | Status |
@@ -11,7 +11,7 @@ Last updated: 2026-12-30 · Branch: `feature/ai-analysis`, from `feature/analyti
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
 | 4 | Analytics (M4A: API; M4B: minimal React frontend) | **Done** (2026-12-28), pushed with `feature/ai-analysis`, not merged: M4A (P0, A1–A9) and M4B (B1–B8, closed in `ec35d50`), with one accepted A8 exception (small-link 365-day target missed, not passed). Plan: `docs/MILESTONE-4-PLAN.md` |
 | 5 | AI link analysis | **Built, with AI turned off** (2026-12-30), pushed with `feature/ai-analysis`, not merged: C1–C9 and C11 done; C10 done except its live Gemini check, which is **on hold** until the question about Google's terms is resolved |
-| 6 | Public link profiles | **Next**, not started; needs a plan and approval |
+| 6 | Public link profiles | **Complete locally, with two accepted gaps** (2027-01-02), not pushed. The My Links title controls and the public page were not tested against the real server or with VoiceOver. **Not ready for public launch:** see the safeguards under "Milestone 6 progress" |
 | 7 | Deployment | Planned |
 
 ## Milestone 1 verification
@@ -557,7 +557,68 @@ Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage
 - VoiceOver on the new section, Safari and a physical phone.
 - The C10 check left out short-link redirects and logout, because both write to the database.
 
-- **Next:** the developer decides about merging, resolving the question about Gemini's terms, and planning **Milestone 6** (public link profiles). Each needs its own approval.
+- **Next:** the developer decides about merging and resolving the question about Gemini's terms. Each needs its own approval.
+
+## Milestone 6 progress
+Plan (Revision 6, approved 2026-12-30): kept outside the repository. Every stage, migration, commit and push needs its own approval.
+
+- Decisions (approved): `/u/:username`; private by default; links chosen one by one; old usernames stay reserved for their owner (at most 3); destination hostname only; expired links hidden; newest first; `noindex`; AI summaries excluded.
+- `server/src/routes/redirect.ts` was not changed in this milestone.
+
+| Stage | Commit | Unit | Integration | Client |
+|---|---|---|---|---|
+| **D1** migration `20261229215336_add_profiles` | `82aea57` | 1,196 | 599 | – |
+| **D2** `profileTitle` on links, at most 50 | `645f280` | 1,229 | 621 | – |
+| **D3** `GET` and `PUT /api/profile` | `9617889` | 1,401 | 657 | – |
+| **D4** `GET /api/profiles/:username` | `ccf4741` | 1,493 | 673 | – |
+| **D5** `snapurl_dev` migrated (no commit) | – | – | – | – |
+| **D6a** outdated and wrong-account saves refused (`412`) | `4dc230b` | 1,506 | 694 | – |
+| **D6b** profile editor | `2ad4e26` | – | – | 487 |
+| **D6c** real-backend check of the editor, and announcement fixes | `1c2fcf2` | – | – | 501 |
+| **D7** profile titles on My Links | `de2efe4` | – | – | 566 |
+| **D8** public page | `e37802e` | – | – | 616 |
+
+- **The counts** are the tests that passed when each stage was finished; "–" means that suite was not recorded for that stage. Integration tests ran on `snapurl_test` only.
+
+**D4 security review (2026-12-30):** two independent, read-only reviews found nothing above low severity. The low findings were fixed or covered by tests before the commit.
+
+**D5 (2026-12-30):** a backup of `snapurl_dev` was made first and is kept outside the repository. `add_profiles` was applied; existing users, links and clicks were identical before and after, by content checksum. `snapurl_bench` was not migrated, so its single-link benchmark can't run on this branch until it is.
+
+**D6c (2026-12-31 and 2027-01-01):** the profile editor passed 41 of 41 checks in Chrome against the real backend. VoiceOver showed that three messages were not announced reliably. Two (loading and saved) were fixed in `1c2fcf2` and checked again; the rename warning remains a known limitation.
+
+**D7 (2027-01-01):** checked in Chrome 159 with a **simulated API**, from 320 to 1280 px. No defect found.
+
+**D8 (2027-01-01):** checked in Chrome 159 (headless, production build) with a **simulated API**, at 320, 375, 768, 1024 and 1280 px. 880 of 880 checks passed in the final run, with no defect found.
+- Covered: loading, success, no links, long text, private, unknown and malformed names, `429`, `500`, no connection, Retry, changing the username, title, `noindex`, keyboard use and layout. The page was the same when logged in, logged out, and when the session check failed.
+- Retry was tried with 4 outcomes and 7 ways of using it at each width. Focus moves to the result, but stays where it is if the visitor has moved to another control. A later error is then an alert instead.
+- Links opened in the same tab and sent the site as `Referer`. They led to a local stand-in for the redirect, not the real one.
+- An earlier run reported one failure and stopped once. Both were timing mistakes in the check script, which were corrected before the final run.
+- A malformed address such as `/u/%zz` shows "Profile not found", and React Router writes one warning to the console.
+
+**Final checks (2027-01-01, D8 and D9 uncommitted):** client typecheck ✅, lint ✅, build ✅, tests 616/616 ✅ in the default time zone and in `America/Los_Angeles`. Server typecheck ✅, unit 1,506/1,506 ✅. Server integration tests were not rerun, because they empty and refill `snapurl_test`; the last recorded run is 694/694 at `4dc230b`, and server code is unchanged since.
+
+**Required before unrestricted public launch.** Anyone can register without confirming an email address, and profiles put user-written text and links under the site's name. Profiles must not be opened to the public until these exist. None of them does yet:
+1. A way for visitors to report a profile, and someone who reads the reports.
+2. A takedown that the owner can't undo. Making a profile private is not enough.
+3. Published rules for acceptable content.
+4. `trust proxy` set correctly, and a decision about the view limiter's capacity (10,000 addresses at once; above that, new visitors get `429` for up to a minute).
+
+**Known limitations**
+- VoiceOver announces the rename warning only the first time. Saves made with Enter in a field are silent when "Profile saved." was spoken before. "Loading your links…" on My Links is not spoken.
+- If a visitor moves to another control during Retry, a profile or "Profile not found" appears without an announcement. Only errors are announced then.
+- A page that is already open, or reached with Back, can still show a profile that has become private until it is reloaded.
+- A logged-in user who tries to save a taken username learns that it is taken, even if that profile is private.
+- Nobody can take another user's old username, but one service function ensures this, not a database constraint.
+- During a burst of 30 title changes by one user, the slowest redirect took about 68 ms, compared with 34 ms during URL changes (local measurement, D2).
+- The editor shows the profile's address with a copy button, but has no "View profile" link yet.
+
+**Unverified, accepted by the developer as gaps (2027-01-02).** These checks were not run, so nothing here counts as passed:
+- **Real server:** the My Links title controls (D7) and the public page (D8). Their Chrome checks used simulated API responses. This includes publishing in the browser and then viewing the page, making it private again, and a click on a profile link being counted.
+- **VoiceOver:** the D7 controls and the public page. The browser check shows which elements are alerts and where focus goes, not what is spoken.
+- Safari, a physical phone and touch input.
+- Opening `/u/:username` directly on the production host (Milestone 7).
+
+- **Next:** the developer decides about pushing or merging. Each needs its own approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
@@ -580,7 +641,8 @@ Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage
 - Before AI analysis is offered to the public (Milestone 7): Gemini's terms question resolved in writing; paid tier with API logging off; spending caps set on Google's side; age and business-use terms met and a privacy policy published; Google's Prohibited Use Policy that applies from 2027-01-05 read; the project's real rate limits compared with ours
 - AI page fetching (Milestone 7): compare `server/src/ai/address-registries.ts` with IANA's current lists, and check whether the hosting provider has internal services on public-looking addresses
 - AI worker (Milestone 7): 2 jobs at once and the 5-per-minute request limit are per server process; review them if more than one instance is deployed
-- AI summaries on public profiles: review the risk of a page influencing its own summary again before showing them to visitors (Milestone 6)
+- AI summaries on public profiles: excluded in Milestone 6. Before adding them, review the risk of a page influencing its own summary again, and resolve the question about Gemini's terms
+- Public profiles (Milestone 7): the four safeguards under "Milestone 6 progress", and serving `/u/…` directly on the host
 
 ## Optional cleanup (not blockers)
 - `snapurl_dev` has one throwaway account from the Task 5 curl checks, `demo-1797375687@example.com`; delete it if you want a clean dev database
@@ -597,6 +659,7 @@ Plan (Revision 4, approved 2026-12-28): kept outside the repository. Every stage
 - `snapurl_dev` also has the A9 live-check account `a9-live-check-1798191473@example.com` with 1 link (alias `a9-demo-1798191473`) and its 1 click; the password was not kept; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the A7 demo account `analytics-demo@example.com` with 8 `demo-*` links and 5,000 sample clicks; keep it for now (not to be deleted without approval)
 - `snapurl_dev` also has the M4B browser-check accounts `b3-browser-check-1798199900@example.com`, `b4-browser-check-1798201367@example.com`, `b5-browser-check-1798205019@example.com`, `b6-browser-check-1798208126@example.com` and `b7-browser-check-1798210116@example.com` (the last with link `us42jug`), and `pwtest-1797905020647@example.com`; keep them for now (not to be deleted without approval)
+- `snapurl_dev` also has the D6c check accounts `d6-check-a@example.com` with 4 links and `d6-check-b@example.com` with 1 link, each with a private profile; keep them for now (not to be deleted without approval)
 - `snapurl_bench` (T16 and A8) held 14,637,375 click rows after A8 part 2 (1,232,503 after T16), kept so the benchmarks can be repeated; dropping it (`dropdb snapurl_bench`, permanent) is the developer's decision
 
 ## Local setup facts
