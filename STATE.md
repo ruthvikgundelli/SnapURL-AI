@@ -1,6 +1,6 @@
 # SnapURL-AI — Project State
 
-Last updated: 2027-01-02 · Branch: `feature/public-profiles`, from `feature/ai-analysis` at `eab63d9`; local only, not pushed · `feature/ai-analysis` is pushed to `origin` at `eab63d9`: 47 commits ahead of `develop`, with no pull request and not merged · `develop` and `origin/develop` are both at `3916f13`
+Last updated: 2027-01-02 · Branch: `feature/public-profiles`, from `feature/ai-analysis` at `eab63d9`; pushed to `origin/feature/public-profiles` at `d56f582` · `feature/ai-analysis` is pushed to `origin` at `eab63d9`: 47 commits ahead of `develop`, with no pull request and not merged · `develop` and `origin/develop` are both at `3916f13`
 
 ## Milestones
 | # | Milestone | Status |
@@ -11,7 +11,7 @@ Last updated: 2027-01-02 · Branch: `feature/public-profiles`, from `feature/ai-
 | 3 | Links, redirect and click recording (backend only) | **Done** (2026-12-18): MUST T1–T13 reviewed and live-checked; SHOULD T14 expiry (`40c8913`), T15 click filtering (`daaa5d0`), T16 benchmark (`d568b9c`, `9020d53`); CONDITIONAL T17 decided: no cache |
 | 4 | Analytics (M4A: API; M4B: minimal React frontend) | **Done** (2026-12-28), pushed with `feature/ai-analysis`, not merged: M4A (P0, A1–A9) and M4B (B1–B8, closed in `ec35d50`), with one accepted A8 exception (small-link 365-day target missed, not passed). Plan: `docs/MILESTONE-4-PLAN.md` |
 | 5 | AI link analysis | **Built, with AI turned off** (2026-12-30), pushed with `feature/ai-analysis`, not merged: C1–C9 and C11 done; C10 done except its live Gemini check, which is **on hold** until the question about Google's terms is resolved |
-| 6 | Public link profiles | **Complete locally, with two accepted gaps** (2027-01-02), not pushed. The My Links title controls and the public page were not tested against the real server or with VoiceOver. **Not ready for public launch:** see the safeguards under "Milestone 6 progress" |
+| 6 | Public link profiles | **Complete locally, with two accepted gaps** (2027-01-02). The My Links title controls and the public page were not tested against the real server or with VoiceOver. **Not ready for public launch:** see the safeguards under "Milestone 6 progress" |
 | 7 | Deployment | Planned |
 
 ## Milestone 1 verification
@@ -618,7 +618,7 @@ Plan (Revision 6, approved 2026-12-30): kept outside the repository. Every stage
 - Safari, a physical phone and touch input.
 - Opening `/u/:username` directly on the production host (Milestone 7).
 
-- **Next:** the developer decides about pushing or merging. Each needs its own approval.
+- **Next:** the developer decides about merging. This needs its own approval.
 
 ## Deferred (with when)
 - ~~Time-zone issue (see Milestone 3 progress): investigate and fix separately before T4, after approval~~: done in `5ba0cab` (sessions run in UTC)
