@@ -164,7 +164,7 @@ describe("listQuery", () => {
   });
 });
 
-// Body of PATCH /api/links/:id: url and/or expiresAt (D9), with the creation rules.
+// Body of PATCH /api/links/:id: url, expiresAt (D9) and/or profileTitle, with the creation rules.
 // Built inside each test, so the rest of the file still runs before T7 exists.
 describe("updateLinkBody", () => {
   const update = () => updateLinkBody(PUBLIC_BASE_URL);
@@ -177,8 +177,23 @@ describe("updateLinkBody", () => {
     expect(update().parse({ url: "  https://Example.com/New?x=1  " })).toEqual({ url: "https://Example.com/New?x=1" });
   });
 
-  it("requires url or expiresAt", () => {
-    expect(updateIssues({})).toEqual([{ path: "", message: "Provide url or expiresAt" }]);
+  it("requires url, expiresAt or profileTitle", () => {
+    expect(updateIssues({})).toEqual([{ path: "", message: "Provide url, expiresAt or profileTitle" }]);
+  });
+
+  it("accepts profileTitle alone, trimmed, or null to hide the link", () => {
+    expect(update().parse({ profileTitle: "  My blog " })).toEqual({ profileTitle: "My blog" });
+    expect(update().parse({ profileTitle: null })).toEqual({ profileTitle: null });
+  });
+
+  it("applies the profile text rules to profileTitle, up to 80 characters", () => {
+    expect(update().safeParse({ profileTitle: "t".repeat(80) }).success).toBe(true);
+    expect(updateIssues({ profileTitle: "t".repeat(81) })).toEqual([
+      { path: "profileTitle", message: "Title must be at most 80 characters" },
+    ]);
+    expect(updateIssues({ profileTitle: " " })).toEqual([
+      { path: "profileTitle", message: "Title must have at least one visible character" },
+    ]);
   });
 
   // D9: expiry alone can be changed; null removes it.

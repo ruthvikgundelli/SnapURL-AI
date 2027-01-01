@@ -1,0 +1,6 @@
+db snapurl_bench 14647767 145 75
+table _prisma_migrations 4 8 0
+table clicks 14637375 0 0
+table links 10008 0 0
+table users 2 0 0
+maint clicks 1 11 3 15

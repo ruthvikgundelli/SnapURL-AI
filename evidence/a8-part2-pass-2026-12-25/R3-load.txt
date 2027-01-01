@@ -1,0 +1,1 @@
+{"mode":"load","seconds":30,"requests":50,"successes":50,"failures":0,"p50Ms":924,"maxMs":1371,"maxClientInFlight":4,"result":"completed","limitation":"maxClientInFlight is client-side only; it does not show server or PostgreSQL concurrency"}

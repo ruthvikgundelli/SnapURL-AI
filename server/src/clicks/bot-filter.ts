@@ -5,7 +5,7 @@ import type { Request } from "express";
 // pattern, and a unit test checks that they match. Plain curl sends
 // "curl/<version>", so it is caught here, not by the empty User-Agent rule.
 export const BOT_PATTERN =
-  /bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|linkedinbot|embedly|preview|headless|curl|wget|python-requests|go-http-client/i;
+  /(?<!cu)bot|crawl|spider|slurp|facebookexternalhit|whatsapp|telegrambot|slackbot|discordbot|linkedinbot|embedly|preview|headless|curl|wget|python-requests|go-http-client/i;
 
 // A browser prefetch or prerender: "prefetch", or "prefetch;prerender" from Chrome.
 const isPrefetch = (value: string | undefined) => value?.toLowerCase().includes("prefetch") ?? false;

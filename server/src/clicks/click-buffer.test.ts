@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseEnv } from "../config/env.js";
 import { Prisma, type PrismaClient } from "../generated/prisma/client.js";
 import { createClickBuffer, type ClickBufferOptions, type ClickEvent } from "./click-buffer.js";
 
@@ -17,9 +18,15 @@ function click(linkId = "link-1"): ClickEvent {
   return { linkId, clickedAt: new Date(0), referrer: SECRET_REFERRER, userAgent: SECRET_UA, country: null };
 }
 
-// What PostgreSQL's foreign key raises through Prisma (observed code: P2003, schema.int.test.ts).
+// What PostgreSQL's foreign key raises through a raw Prisma query (observed: P2010 with
+// this cause). insertClicks reports it as P2003; redirect.int.test.ts checks the real one.
 const FK_MESSAGE = "Foreign key constraint violated";
-const fkViolation = () => new Prisma.PrismaClientKnownRequestError(FK_MESSAGE, { code: "P2003", clientVersion: "test" });
+const fkViolation = () =>
+  new Prisma.PrismaClientKnownRequestError(FK_MESSAGE, {
+    code: "P2010",
+    clientVersion: "test",
+    meta: { driverAdapterError: { cause: { kind: "ForeignKeyConstraintViolation" } } },
+  });
 const uniqueViolation = () =>
   new Prisma.PrismaClientKnownRequestError("Unique constraint failed", { code: "P2002", clientVersion: "test" });
 
@@ -44,7 +51,23 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
-// A buffer over a fake createMany. "manual": every call waits until the test
+// Turns the raw insert's six column arrays back into rows, in createMany's argument shape.
+function toCreateManyArgs(sql: TemplateStringsArray, columns: unknown[][]): CreateManyArgs {
+  const [ids, linkIds, clickedAts, referrers, userAgents, countries] = columns as [
+    string[], string[], Date[], (string | null)[], (string | null)[], (string | null)[],
+  ];
+  const data = ids.map((id, i) => ({
+    id,
+    linkId: linkIds[i]!,
+    clickedAt: clickedAts[i]!,
+    referrer: referrers[i]!,
+    userAgent: userAgents[i]!,
+    country: countries[i]!,
+  }));
+  return { data, skipDuplicates: sql.join("?").includes("ON CONFLICT DO NOTHING") };
+}
+
+// A buffer over a fake insert, recorded as createMany calls. "manual": every call waits until the test
 // settles it through `pending`. "auto": every call succeeds at once.
 function setup(options: Partial<Omit<ClickBufferOptions, "prisma" | "log">> = {}, respond: "manual" | "auto" = "manual") {
   const pending: Array<Deferred<{ count: number }>> = [];
@@ -60,6 +83,8 @@ function setup(options: Partial<Omit<ClickBufferOptions, "prisma" | "log">> = {}
       active--;
     });
   });
+  const executeRaw = async (sql: TemplateStringsArray, ...columns: unknown[][]) =>
+    (await createMany(toCreateManyArgs(sql, columns))).count;
   // The links that still exist; the link lookup answers from this set.
   const links = new Set(["link-1"]);
   const findMany = vi.fn(async (args: { where: { id: { in: string[] } } }) =>
@@ -68,7 +93,7 @@ function setup(options: Partial<Omit<ClickBufferOptions, "prisma" | "log">> = {}
   let next = 0;
   const log = vi.fn();
   const buffer = createClickBuffer({
-    prisma: { click: { createMany }, link: { findMany } } as unknown as PrismaClient,
+    prisma: { $executeRaw: executeRaw, link: { findMany } } as unknown as PrismaClient,
     maxHeld: 100,
     flushIntervalMs: 1000,
     maxBatch: 100,
@@ -86,6 +111,45 @@ function setup(options: Partial<Omit<ClickBufferOptions, "prisma" | "log">> = {}
 
 function recordMany(buffer: { record(event: ClickEvent): void }, count: number): void {
   for (let i = 0; i < count; i++) buffer.record(click());
+}
+
+// Approximates the analytics benchmark run (A8 part 2, R3) that dropped 1,556 clicks.
+// Rates and write cycles are averages inferred from its stored rows, plus the dropped
+// clicks. It drops somewhat more than the real run did, so it is not an exact replay.
+const R3_HELD_AT_START = 1_264;
+const R3_PHASES = [
+  { name: "slowdown", ms: 1_900, clicksPer10Ms: 99, writeMs: 98 },
+  { name: "buffer full", ms: 1_700, clicksPer10Ms: 91, writeMs: 59 },
+  { name: "recovery", ms: 2_300, clicksPer10Ms: 74, writeMs: 44 },
+];
+
+// Replays R3 on the fake clock against a given capacity; everything else uses the server's defaults.
+async function replayR3(capacity?: number) {
+  const env = parseEnv({ DATABASE_URL: "postgresql://u:p@localhost:5432/x", JWT_SECRET: "test-only-".repeat(5) });
+  const { buffer, createMany, allIds } = setup({
+    maxHeld: capacity ?? env.CLICK_BUFFER_MAX,
+    maxBatch: env.CLICK_FLUSH_MAX_BATCH,
+    flushIntervalMs: env.CLICK_FLUSH_INTERVAL_MS,
+    maxAttempts: env.CLICK_FLUSH_MAX_ATTEMPTS,
+  });
+  let writeMs = R3_PHASES[0]!.writeMs;
+  createMany.mockImplementation(
+    ({ data }) => new Promise((resolve) => setTimeout(() => resolve({ count: data.length }), writeMs)),
+  );
+  buffer.start();
+  recordMany(buffer, R3_HELD_AT_START);
+  let sent = R3_HELD_AT_START;
+  for (const phase of R3_PHASES) {
+    writeMs = phase.writeMs;
+    for (let elapsed = 0; elapsed < phase.ms; elapsed += 10) {
+      recordMany(buffer, phase.clicksPer10Ms);
+      sent += phase.clicksPer10Ms;
+      await vi.advanceTimersByTimeAsync(10);
+    }
+  }
+  await vi.advanceTimersByTimeAsync(5_000); // arrivals stop; the backlog is written
+  await buffer.drain(Date.now()); // stops the timer
+  return { stats: buffer.stats(), sent, ids: allIds() };
 }
 
 const ZERO_STATS = {
@@ -131,6 +195,21 @@ describe("createClickBuffer", () => {
       buffer.record(click());
       expect(buffer.stats()).toMatchObject({ droppedFull: 2, held: 10 });
       expect(createMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops clicks in the R3 write slowdown when only 10,000 fit", async () => {
+      const { stats, sent } = await replayR3(10_000);
+
+      expect(stats.droppedFull).toBeGreaterThan(0);
+      expect(stats).toEqual({ ...ZERO_STATS, droppedFull: stats.droppedFull, written: sent - stats.droppedFull });
+    });
+
+    it("writes every click once through the R3 write slowdown at the default capacity", async () => {
+      const { stats, sent, ids } = await replayR3();
+
+      expect(stats).toEqual({ ...ZERO_STATS, written: sent });
+      expect(ids).toHaveLength(sent);
+      expect(new Set(ids).size).toBe(sent);
     });
   });
 
@@ -188,7 +267,7 @@ describe("createClickBuffer", () => {
       expect(buffer.stats()).toEqual({ ...ZERO_STATS, written: 2 });
     });
 
-    it("always passes skipDuplicates: true", async () => {
+    it("always writes every field and skips duplicates", async () => {
       const { buffer, createMany } = setup({}, "auto");
       buffer.record(click());
 

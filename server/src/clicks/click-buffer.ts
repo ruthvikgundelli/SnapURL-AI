@@ -3,8 +3,8 @@ import { Prisma, type PrismaClient } from "../generated/prisma/client.js";
 import { uuidv7 } from "../lib/uuidv7.js";
 
 // A bounded in-memory click buffer (Milestone 3, M5). The redirect records a
-// click synchronously; batches are inserted in the background with
-// createMany({ skipDuplicates: true }).
+// click synchronously; batches are inserted in the background with one raw
+// INSERT that skips duplicate ids (insertClicks).
 //
 // - Capacity: an event counts from acceptance until it is written or dropped
 //   (queued, waiting to retry, or in the write in flight). Over maxHeld, the
@@ -29,7 +29,7 @@ export interface ClickEvent {
   country: string | null;
 }
 
-type BufferedClick = ClickEvent & { id: string };
+export type BufferedClick = ClickEvent & { id: string };
 
 export interface ClickBufferStats {
   written: number;
@@ -70,6 +70,37 @@ interface InFlight extends Batch {
 // A foreign-key violation: a click's link was deleted before the insert.
 const isMissingLinkError = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003";
+
+// Same result as click.createMany({ data: batch, skipDuplicates: true }), returning the
+// number of rows inserted. Raw SQL because createMany blocks the event loop for about
+// 20 ms per 500 clicks. Every value is a bound parameter: one array per column.
+export async function insertClicks(prisma: PrismaClient, batch: BufferedClick[]): Promise<number> {
+  try {
+    return await prisma.$executeRaw`
+      INSERT INTO clicks (id, link_id, clicked_at, referrer, user_agent, country)
+      SELECT * FROM unnest(
+        ${batch.map((click) => click.id)}::uuid[],
+        ${batch.map((click) => click.linkId)}::uuid[],
+        ${batch.map((click) => click.clickedAt)}::timestamptz[],
+        ${batch.map((click) => click.referrer)}::text[],
+        ${batch.map((click) => click.userAgent)}::text[],
+        ${batch.map((click) => click.country)}::text[]
+      )
+      ON CONFLICT DO NOTHING`;
+  } catch (error) {
+    throw asMissingLinkError(error);
+  }
+}
+
+// Raw queries report every database error as P2010. A foreign-key violation is turned
+// back into the P2003 that createMany raised; any other error is returned unchanged.
+function asMissingLinkError(error: unknown): unknown {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return error;
+  const adapterError = error.meta?.driverAdapterError as { cause?: { kind?: string } } | undefined;
+  if (adapterError?.cause?.kind !== "ForeignKeyConstraintViolation") return error;
+  const { message, clientVersion, meta } = error;
+  return new Prisma.PrismaClientKnownRequestError(message, { code: "P2003", clientVersion, meta });
+}
 
 export function createClickBuffer(options: ClickBufferOptions): ClickBuffer {
   const { prisma, maxHeld, flushIntervalMs, maxBatch, maxAttempts, log, newId = uuidv7 } = options;
@@ -122,7 +153,7 @@ export function createClickBuffer(options: ClickBufferOptions): ClickBuffer {
     const current: InFlight = { ...next, abandoned: false };
     inFlight = current;
     try {
-      await prisma.click.createMany({ data: current.batch, skipDuplicates: true });
+      await insertClicks(prisma, current.batch);
       return onWritten(current);
     } catch (error) {
       // Awaited here so the batch stays in flight (and held) during a link lookup.
@@ -138,7 +169,7 @@ export function createClickBuffer(options: ClickBufferOptions): ClickBuffer {
       return "abandoned";
     }
     // The batch length, not the insert count: after a lost acknowledgement the
-    // retry inserts 0 rows (skipDuplicates), yet the events were written.
+    // retry inserts 0 rows (duplicates are skipped), yet the events were written.
     counts.written += current.batch.length;
     return "written";
   }

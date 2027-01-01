@@ -1,0 +1,17 @@
+ D frontend/.gitkeep
+?? HANDOFF.md
+?? docs/ANALYTICS-ACCOUNT-SQL-PROPOSAL.md
+?? docs/ANALYTICS-BENCHMARK-ACCOUNTS-PROPOSAL.md
+?? docs/PROJECT-OVERVIEW.md
+?? evidence/a8-four-arm-2026-12-24/
+?? experiment/
+?? frontend/ai-insights.html
+?? frontend/analytics.html
+?? frontend/dashboard.html
+?? frontend/img/
+?? frontend/index.html
+?? frontend/login.html
+?? frontend/profile.html
+?? frontend/register.html
+?? frontend/settings.html
+?? frontend/style.css

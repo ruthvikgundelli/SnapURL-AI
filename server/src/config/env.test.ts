@@ -28,11 +28,14 @@ describe("parseEnv", () => {
       APP_ORIGIN: "http://localhost:5173",
       PUBLIC_BASE_URL: "http://localhost:5050",
       LINK_CREATE_LIMIT_PER_MINUTE: 30,
-      CLICK_BUFFER_MAX: 10_000,
+      CLICK_BUFFER_MAX: 20_000,
       CLICK_FLUSH_INTERVAL_MS: 1_000,
       CLICK_FLUSH_MAX_BATCH: 500,
       CLICK_FLUSH_MAX_ATTEMPTS: 3,
       SHUTDOWN_TIMEOUT_MS: 10_000,
+      GEMINI_MODEL: "gemini-3.5-flash-lite",
+      AI_DAILY_LIMIT_TOTAL: 200,
+      AI_DAILY_LIMIT_PER_USER: 10,
     });
   });
 
@@ -240,11 +243,13 @@ describe("parseEnv: LINK_CREATE_LIMIT_PER_MINUTE", () => {
 
 // Click buffer and shutdown settings (Milestone 3, M5, M6, D3): positive whole numbers with defaults.
 describe.each([
-  ["CLICK_BUFFER_MAX", 10_000],
+  ["CLICK_BUFFER_MAX", 20_000],
   ["CLICK_FLUSH_INTERVAL_MS", 1_000],
   ["CLICK_FLUSH_MAX_BATCH", 500],
   ["CLICK_FLUSH_MAX_ATTEMPTS", 3],
   ["SHUTDOWN_TIMEOUT_MS", 10_000],
+  ["AI_DAILY_LIMIT_TOTAL", 200],
+  ["AI_DAILY_LIMIT_PER_USER", 10],
 ] as const)("parseEnv: %s", (name, defaultValue) => {
   it(`defaults to ${defaultValue}, including when empty`, () => {
     expect(parseEnv(APP_ENV)[name]).toBe(defaultValue);
@@ -258,6 +263,35 @@ describe.each([
   it.each(["0", "-1", "1.5", "abc"])(`rejects ${name}=%s (must be a positive integer)`, (value) => {
     const error = expectInvalid({ ...APP_ENV, [name]: value });
     expect(error.issues.some((issue) => issue.startsWith(`${name}:`))).toBe(true);
+  });
+});
+
+// Gemini settings (Milestone 5, C4). The key is optional: without it AI analysis is off.
+describe("parseEnv: Gemini settings", () => {
+  it("leaves the key unset when it is missing or empty", () => {
+    expect(parseEnv(APP_ENV).GEMINI_API_KEY).toBeUndefined();
+    expect(parseEnv({ ...APP_ENV, GEMINI_API_KEY: "" }).GEMINI_API_KEY).toBeUndefined();
+  });
+
+  it("accepts a key", () => {
+    expect(parseEnv({ ...APP_ENV, GEMINI_API_KEY: "fake-key_1.a" }).GEMINI_API_KEY).toBe("fake-key_1.a");
+  });
+
+  it.each([
+    ["a placeholder", "CHANGE_ME"],
+    ["a space inside", "fake key"],
+    ["a line break", "fake\nkey"],
+    ["a non-ASCII character", "fake-k\u00e9y"],
+  ])("rejects a key with %s, without repeating its value", (_case, value) => {
+    const error = expectInvalid({ ...APP_ENV, GEMINI_API_KEY: value });
+    expect(error.issues).toHaveLength(1);
+    expect(error.issues[0]).toMatch(/^GEMINI_API_KEY: must /);
+    expect(error.message).not.toContain(value);
+  });
+
+  it("uses the default model when it is empty, and accepts another", () => {
+    expect(parseEnv({ ...APP_ENV, GEMINI_MODEL: "" }).GEMINI_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(parseEnv({ ...APP_ENV, GEMINI_MODEL: "other-model" }).GEMINI_MODEL).toBe("other-model");
   });
 });
 

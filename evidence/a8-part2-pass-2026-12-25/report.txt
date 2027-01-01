@@ -1,0 +1,67 @@
+## Redirects
+W 16989.2/s total 169896 | p50 0 p97.5 1 p99 2 max 35 ms | errors 0 timeouts 0 non-302 0 | uncounted 10 | WAL 60 MB
+B1 17375.07/s total 521222 | p50 2 p97.5 4 p99 4 max 32 ms | errors 0 timeouts 0 non-302 0 | uncounted 50 | WAL 337 MB
+R1 17589.47/s total 527660 | p50 2 p97.5 4 p99 4 max 41 ms | errors 0 timeouts 0 non-302 0 | uncounted 50 | WAL 353 MB
+B2 17158.54/s total 514735 | p50 2 p97.5 4 p99 4 max 78 ms | errors 0 timeouts 0 non-302 0 | uncounted 50 | WAL 259 MB
+R2 17678.94/s total 530388 | p50 2 p97.5 4 p99 4 max 35 ms | errors 0 timeouts 0 non-302 0 | uncounted 50 | WAL 346 MB
+B3 16779.74/s total 503407 | p50 2 p97.5 4 p99 5 max 42 ms | errors 0 timeouts 0 non-302 0 | uncounted 50 | WAL 581 MB
+R3 15137.47/s total 454111 | p50 2 p97.5 6 p99 8 max 72 ms | errors 0 timeouts 0 non-302 0 | uncounted 50 | WAL 226 MB
+ok   all seven runs finished
+ok   start and end times recorded for all seven runs
+## Pair ratios, reports / baseline
+p50 1.000 1.000 1.000 median 1.000
+p97_5 1.000 1.000 1.500 median 1.000
+p99 1.000 1.000 1.600 median 1.000
+ok   median p99 ratio at most 2.0
+rps 1.012 1.030 0.902 median 1.012
+ok   baseline p99 within 25% (4,4,5)
+## Reports
+R1 client 50/50 ok, failures 0, p50 755 max 816 ms, in flight 2 | server n 51 non-200 0 p50 754.2 p99 1652.1 ms, in flight 2
+R2 client 50/50 ok, failures 0, p50 756 max 875 ms, in flight 2 | server n 51 non-200 0 p50 754.5 p99 1283.7 ms, in flight 2
+R3 client 50/50 ok, failures 0, p50 924 max 1371 ms, in flight 4 | server n 51 non-200 0 p50 922.9 p99 1726.3 ms, in flight 4
+## Report completion (information only: never changes the verdict)
+R1 completed while redirects ran (30.8 s): 48 of 50 seen by the server (client sent 50) | started after redirects ended 2 | 503 responses 0 | longest 815 ms, including any wait for a slot
+R2 completed while redirects ran (30.8 s): 48 of 50 seen by the server (client sent 50) | started after redirects ended 2 | 503 responses 0 | longest 874 ms, including any wait for a slot
+R3 completed while redirects ran (31.0 s): 46 of 50 seen by the server (client sent 50) | started after redirects ended 2 | 503 responses 0 | longest 1366 ms, including any wait for a slot
+## Click buffer (observed in the server: every record() call and the buffer's own counters)
+W recorded 169907 accepted 169907 refused 0 written 169907 | held peak 666 at 1.8 s, sampled every 250 ms p50 371 p99 603 | full batches 332 insert 5.3/6.1/9.5/16 ms | cycle 28.7/31/39.4/633.9 ms | time between inserts 23.4/25.1/31.4/627.6 ms (p50/p90/p99/max) | node cpu 106.1% rss max 276 MB
+B1 recorded 521273 accepted 521273 refused 0 written 521273 | held peak 11344 at 1.8 s, sampled every 250 ms p50 486 p99 10728 | full batches 1028 insert 9.9/11.5/47.2/363.9 ms | cycle 28.5/29.2/52.8/1012 ms | time between inserts 18.6/19.6/21.4/1001.4 ms (p50/p90/p99/max) | node cpu 106.1% rss max 279 MB
+R1 recorded 527711 accepted 527711 refused 0 written 527711 | held peak 2590 at 14.2 s, sampled every 250 ms p50 469 p99 914 | full batches 1040 insert 11.9/13.7/23/65.8 ms | cycle 27.9/29.6/34.9/68.7 ms | time between inserts 16/18.7/21.2/30.7 ms (p50/p90/p99/max) | node cpu 106.4% rss max 421 MB
+B2 recorded 514786 accepted 514786 refused 0 written 514786 | held peak 2635 at 29.4 s, sampled every 250 ms p50 483 p99 727 | full batches 1014 insert 9.9/11.6/16.6/88.9 ms | cycle 28.8/29.6/34/306.7 ms | time between inserts 18.9/19.9/23.4/299.7 ms (p50/p90/p99/max) | node cpu 105.8% rss max 421 MB
+R2 recorded 530439 accepted 530439 refused 0 written 530439 | held peak 3704 at 4.2 s, sampled every 250 ms p50 505 p99 2007 | full batches 1049 insert 12/14.1/22/132.4 ms | cycle 27.9/29.5/33.5/884.1 ms | time between inserts 15.7/18.4/20.2/875.4 ms (p50/p90/p99/max) | node cpu 106.5% rss max 427 MB
+B3 recorded 503458 accepted 503458 refused 0 written 503458 | held peak 2266 at 3.3 s, sampled every 250 ms p50 447 p99 779 | full batches 994 insert 10.9/15/25.9/70.4 ms | cycle 29.2/31.1/40.6/191 ms | time between inserts 18.3/19.8/22.8/181.1 ms (p50/p90/p99/max) | node cpu 105.7% rss max 430 MB
+R3 recorded 454162 accepted 454162 refused 0 written 454162 | held peak 2947 at 18.8 s, sampled every 250 ms p50 546 p99 1747 | full batches 895 insert 14.3/20.9/50.8/151.3 ms | cycle 30.1/37.2/90/523.8 ms | time between inserts 15.7/19.7/54.1/508.7 ms (p50/p90/p99/max) | node cpu 105.3% rss max 426 MB
+insert errors: 0
+## PostgreSQL (observed counters; timing alone does not prove a cause)
+W checkpoints timed +0 requested +0, buffers +0 | vacuum not seen, auto +0 | analyze not seen, auto +0 | full-page images +10
+B1 checkpoints timed +0 requested +0, buffers +0 | vacuum not seen, auto +0 | analyze not seen, auto +0 | full-page images +18598
+R1 checkpoints timed +0 requested +1, buffers +1343 | vacuum not seen, auto +0 | analyze seen 7.2-8.7 s (4 samples), auto +1 | full-page images +16647
+B2 checkpoints timed +0 requested +0, buffers +0 | vacuum not seen, auto +0 | analyze not seen, auto +0 | full-page images +6273
+R2 checkpoints timed +0 requested +1, buffers +1365 | vacuum not seen, auto +0 | analyze not seen, auto +0 | full-page images +16330
+B3 checkpoints timed +0 requested +1, buffers +6962 | vacuum seen 0.5-13.0 s (26 samples), auto +1 | analyze seen 13.5-15.5 s (5 samples), auto +1 | full-page images +51305
+R3 checkpoints timed +0 requested +0, buffers +84 | vacuum not seen, auto +0 | analyze not seen, auto +0 | full-page images +4802
+## Click accounting
+server summary: written 3221736 | dropped: full 0, after retries 0, deleted links 0, on shutdown 0
+rows added in PostgreSQL: 3221736
+ok   clicks dropped: 0
+ok   rows added 3221736 = written 3221736
+1 recorded (record() calls): 3221736
+2 accepted into the buffer: 3221736
+3 refused: buffer full 0, buffer closed 0, record() threw 0
+4 written (buffer counter, completed batches): 3221736 | by completed INSERTs: 3221736
+5 dropped after acceptance: retries used up 0, link deleted 0, unwritten at the shutdown deadline 0
+6 held when the shutdown signal was handled: 0 | written after it: 0 | held at the end: 0
+ok   record() errors: 0
+ok   recorded = accepted + refused
+ok   accepted = written + dropped after acceptance, nothing still held
+ok   probe counters agree with the server summary
+ok   completed INSERTs 3221736 = written 3221736
+ok   recorded 3221736 = 3221736 expected (guards + counted 302s + one assumed in-flight request per connection)
+ok   snapurl_dev write counters unchanged
+ok   snapurl_test write counters unchanged
+heap +272 MB
+clicks_pkey +102 MB
+clicks_link_id_clicked_at_idx +372 MB
+
+VERDICT (part 2): PASS
+The small-link 365-day target (part 1) is a separate, still unmet result; this verdict does not change it.

@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { singleLineText } from "../profiles/profile-text.js";
 import { aliasSchema } from "./short-code.js";
 
 const URL_MAX_LENGTH = 2048;
+const PROFILE_TITLE_MAX_LENGTH = 80;
 // Spaces and ASCII control characters, which the URL parser would silently
 // drop or encode, so the stored string would no longer be what was validated.
 const WHITESPACE_OR_CONTROL = /[\u0000- \u007f]/;
@@ -51,17 +53,19 @@ export function createLinkBody(publicBaseUrl: string) {
 export type CreateLinkInput = z.infer<ReturnType<typeof createLinkBody>>;
 
 // Body of PATCH /api/links/:id: the destination URL and/or the expiry (D9), with
-// the creation rules; null removes the expiry. .strict() refuses anything else,
-// so the code or alias never changes.
+// the creation rules, and/or the title on the owner's profile; null removes the
+// expiry, or hides the link from the profile. .strict() refuses anything else, so
+// the code or alias never changes.
 export function updateLinkBody(publicBaseUrl: string) {
   return z
     .object({
       url: destinationUrl(publicBaseUrl).optional(),
       expiresAt: futureDateTime.nullable().optional(),
+      profileTitle: singleLineText("Title", PROFILE_TITLE_MAX_LENGTH).nullable().optional(),
     })
     .strict()
-    .refine((body) => body.url !== undefined || body.expiresAt !== undefined, {
-      error: "Provide url or expiresAt",
+    .refine((body) => body.url !== undefined || body.expiresAt !== undefined || body.profileTitle !== undefined, {
+      error: "Provide url, expiresAt or profileTitle",
     });
 }
 

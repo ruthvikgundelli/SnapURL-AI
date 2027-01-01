@@ -1,58 +1,65 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense } from 'react'
+import { Route, Routes } from 'react-router'
+import { Layout } from './Layout.tsx'
+import { ErrorHeading } from './PageHeading.tsx'
+import { RequireSession } from './auth/RequireSession.tsx'
+import { LandingPage } from './pages/LandingPage.tsx'
+import { LinksPage } from './pages/LinksPage.tsx'
+import { LoginPage } from './pages/LoginPage.tsx'
+import { NotFoundPage } from './pages/NotFoundPage.tsx'
+import { ProfilePage } from './pages/ProfilePage.tsx'
+import { PublicProfilePage } from './pages/PublicProfilePage.tsx'
+import { RegisterPage } from './pages/RegisterPage.tsx'
 
-type ApiStatus = 'checking' | 'online' | 'offline'
-
-const statusStyles: Record<ApiStatus, { label: string; dot: string }> = {
-  checking: { label: 'Checking API…', dot: 'bg-amber-400' },
-  online: { label: 'API online', dot: 'bg-emerald-500' },
-  offline: { label: 'API unreachable', dot: 'bg-rose-500' },
+function PageLoadError() {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+      <title>This page didn't load | SnapURL-AI</title>
+      <ErrorHeading>This page didn't load</ErrorHeading>
+      <button
+        type="button"
+        onClick={() => window.location.reload()}
+        className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+      >
+        Reload page
+      </button>
+    </div>
+  )
 }
 
+// lazy() passes a rejected import to an Error Boundary, so a failed download becomes a page instead.
+const showLoadError = () => ({ default: PageLoadError })
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage.tsx').then((page) => ({ default: page.DashboardPage })).catch(showLoadError),
+)
+const LinkAnalyticsPage = lazy(() =>
+  import('./pages/LinkAnalyticsPage.tsx').then((page) => ({ default: page.LinkAnalyticsPage })).catch(showLoadError),
+)
+
+const loading = (
+  <>
+    <title>Loading | SnapURL-AI</title>
+    <p role="status" className="p-6 text-center text-slate-600">Loading…</p>
+  </>
+)
+
 function App() {
-  const [status, setStatus] = useState<ApiStatus>('checking')
-
-  useEffect(() => {
-    // AbortController cancels the request if the component unmounts first.
-    const controller = new AbortController()
-
-    fetch('/api/health', { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`Health check failed: ${res.status}`)
-        const body: unknown = await res.json()
-        const ok =
-          typeof body === 'object' &&
-          body !== null &&
-          'status' in body &&
-          body.status === 'ok'
-        setStatus(ok ? 'online' : 'offline')
-      })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        setStatus('offline')
-      })
-
-    return () => controller.abort()
-  }, [])
-
-  const { label, dot } = statusStyles[status]
-
   return (
-    <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-slate-50 px-6 text-center">
-      <h1 className="text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">
-        SnapURL-AI
-      </h1>
-      <p className="max-w-md text-lg text-slate-600">
-        Shorten links, track clicks and understand where they lead.
-      </p>
-      <p
-        className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm font-medium text-slate-700 shadow-sm"
-        role="status"
-        aria-live="polite"
-      >
-        <span className={`size-2.5 rounded-full ${dot}`} aria-hidden="true" />
-        {label}
-      </p>
-    </main>
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={<LandingPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/u/:username" element={<PublicProfilePage />} />
+        <Route element={<RequireSession />}>
+          <Route path="/dashboard" element={<Suspense fallback={loading}><DashboardPage /></Suspense>} />
+          <Route path="/links" element={<LinksPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/links/:id/analytics" element={<Suspense fallback={loading}><LinkAnalyticsPage /></Suspense>} />
+        </Route>
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+    </Routes>
   )
 }
 

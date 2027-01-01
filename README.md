@@ -2,21 +2,21 @@
 
 SnapURL-AI is a full-stack URL shortening and link intelligence platform. The goal is a production-quality application where users can create short links, see how those links are used, and get AI-generated insight into the pages they point to.
 
-> **Status:** in development. Milestones 0–3 are complete: project foundation, database, authentication, and links with redirects and click recording. Milestone 4 (Analytics) is next and not started; Milestones 5–7 (AI link analysis, public link profiles, deployment) are planned. See [Implementation status](#implementation-status) for what works now and what is planned.
+> **Status:** in development. Milestones 0–4 are complete: project foundation, database, authentication, links with redirects and click recording, and analytics with a React web app. One analytics speed target was missed and accepted as an exception. Milestone 5 (AI link analysis) is built but turned off: it has never been run against the real Gemini service, and real use is on hold until it is clear that Google's terms allow it. Milestone 6 (public link profiles) is built, but profiles must not be opened to the public before the [safeguards listed below](#required-before-public-launch) exist. Milestone 7 (deployment) is planned. See [Implementation status](#implementation-status) for what works now and what is planned.
 
 ## Technology stack
 
 | Area | Technology | Status |
 |---|---|---|
-| Frontend | React 19, Vite 8, TypeScript, Tailwind CSS v4 | In use |
+| Frontend | React 19, React Router 8, Vite 8, TypeScript, Tailwind CSS v4 | In use |
 | Backend | Node.js, Express 5, TypeScript | In use |
-| Testing | Vitest, Supertest | In use (backend) |
+| Testing | Vitest, Supertest (backend), Testing Library (frontend) | In use |
 | Linting | Oxlint | In use (frontend) |
 | Database | PostgreSQL 18 with Prisma 7 (`@prisma/adapter-pg`) | In use |
-| Validation | Zod | In use (environment variables) |
-| Authentication | JWT in httpOnly cookies | Planned |
-| AI | Google Gemini API (server-side only) | Planned |
-| Charts | Recharts | Planned |
+| Validation | Zod | In use (environment variables and API requests) |
+| Authentication | JWT in httpOnly cookies | In use |
+| AI | Google Gemini API (server-side only) | Built, turned off; tested with simulated responses only |
+| Charts | Recharts | In use |
 | Deployment | Vercel (client) and Railway (server), to be confirmed | Planned |
 
 ## Repository structure
@@ -25,26 +25,35 @@ SnapURL-AI is a full-stack URL shortening and link intelligence platform. The go
 SnapURL-AI/
 ├── client/                 React + Vite + TypeScript frontend
 │   ├── src/
-│   │   ├── App.tsx         Landing page with live API status indicator
+│   │   ├── analytics/      Analytics report, chart and breakdown lists
+│   │   ├── auth/           Session state, page protection, login/register form
+│   │   ├── links/          Create-link form, copy button, page analysis and profile title control
+│   │   ├── pages/          One component per page
+│   │   ├── profile/        Profile editor data and the list of published links
+│   │   ├── api.ts          Every call to the backend
+│   │   ├── App.tsx         Routes
 │   │   ├── main.tsx        React entry point
 │   │   └── index.css       Tailwind CSS entry
 │   └── vite.config.ts      Vite config, including the /api dev proxy
 ├── server/                 Express + TypeScript backend
 │   ├── prisma/
-│   │   ├── schema.prisma   Data model: users, links, clicks
+│   │   ├── schema.prisma   Data model: users, profiles, links, clicks, AI analyses and usage counters
 │   │   └── migrations/     SQL migrations, committed to Git
 │   ├── src/
 │   │   ├── app.ts          Builds the Express app (mounts /api once, 404 and error handling)
 │   │   ├── index.ts        Validates the environment, starts the server, shuts down cleanly
+│   │   ├── ai/             Safe page fetching, text extraction, Gemini client, analysis jobs and worker
+│   │   ├── analytics/      Report queries, query validation, device and browser classifier
 │   │   ├── auth/           Passwords, session tokens and cookies, request schemas, auth service, requireAuth
 │   │   ├── clicks/         Click events and the bounded in-memory click buffer
 │   │   ├── config/         Zod environment validation and env-file selection for Prisma
 │   │   ├── db/             Prisma client factory
 │   │   ├── errors/         Safe error labels for logs (describeError)
-│   │   ├── lib/            UUIDv7 generator
+│   │   ├── lib/            UUIDv7 generator, concurrency limit
 │   │   ├── lifecycle/      Bounded graceful shutdown
 │   │   ├── links/          Short codes and aliases, link request schemas, link service, list cursors
-│   │   ├── routes/         API router (CSRF guard, health, /api/auth, /api/links), redirect, reserved paths, route registry
+│   │   ├── profiles/       Profile validation, text rules and profile service
+│   │   ├── routes/         API router (CSRF guard, health, /api/auth, /api/links, /api/analytics, /api/profile, /api/profiles), redirect, reserved paths, route registry
 │   │   ├── security/       CSRF (Origin) guard and rate limiter
 │   │   └── generated/      Generated Prisma client (not committed; rebuilt on npm install)
 │   ├── test/               Test-database safety helpers and integration test setup
@@ -53,7 +62,6 @@ SnapURL-AI/
 │   ├── vitest.integration.config.ts  Integration test configuration (snapurl_test only)
 │   └── .env.example        Server environment variable template
 ├── docs/                   Milestone requirements and the click analytics policy
-├── CLAUDE.md               Project rules and engineering guidelines
 └── .env.example            Full list of environment variables planned for the project
 ```
 
@@ -61,7 +69,7 @@ The `client/` and `server/` folders are separate npm projects, each with its own
 
 ## Prerequisites
 
-- **Node.js 22.12 or newer** (developed on Node 26). Vitest and Vite require at least this version, and the server scripts use Node's built-in `--env-file-if-exists` flag.
+- **Node.js 22.22.2 or later in 22, 24.15 or later in 24, or 26 and newer** (developed on Node 26). The client's test tools set this range; the server alone needs 22.12 or newer. The server scripts use Node's built-in `--env-file-if-exists` flag.
 - **npm** (ships with Node.js).
 - **Git**.
 - **PostgreSQL 18**, running locally on port 5432. Development used the EDB installer for macOS, which puts the tools in `/Library/PostgreSQL/18/bin/`; the commands below use that path. With another installation, use its PostgreSQL 18 `psql` instead.
@@ -146,8 +154,8 @@ Prisma reads the connection URL **only** from the file these scripts name (`.env
 
 ### Schema notes
 
-- The schema has three tables: `users`, `links` and `clicks` (see [Implementation status](#implementation-status)).
-- Four CHECK constraints (lowercase emails, non-negative `users.token_version`, lowercase short codes, two-letter uppercase country codes) live only in the migration SQL, because Prisma's schema language cannot express them. Prisma ignores them when comparing schemas, so it never proposes dropping them, but it also cannot tell you if they are missing.
+- The schema has six tables: `users`, `profiles`, `links`, `clicks`, `link_analyses` and `ai_usage_counters` (see [Implementation status](#implementation-status)).
+- Eleven CHECK constraints (lowercase emails, non-negative `users.token_version`, lowercase short codes, two-letter uppercase country codes, five that keep each `link_analyses` row consistent, and two for current and previous usernames in `profiles`) live only in the migration SQL, because Prisma's schema language cannot express them. Prisma ignores them when comparing schemas, so it never proposes dropping them, but it also cannot tell you if they are missing.
 - Before committing a new migration, confirm the schema and the development database agree. This command changes nothing; an empty migration (exit code 0) means no drift:
 
   ```bash
@@ -165,14 +173,18 @@ The server validates these at startup from `server/.env` (template: `server/.env
 | `PORT` | no | `5050` | HTTP port |
 | `DATABASE_URL` | **yes** | none | PostgreSQL connection URL (contains the password; never commit it) |
 | `JWT_SECRET` | **yes** | none | Signs session tokens; at least 43 characters |
-| `APP_ORIGIN` | in production | `http://localhost:5173` | The browser origin allowed by the CSRF guard |
+| `APP_ORIGIN` | in production | `http://localhost:5173` | The browser origin allowed by the CSRF guard, also used to build a profile's address |
 | `PUBLIC_BASE_URL` | in production | `http://localhost:5050` | The origin short links are served from, used to build `shortUrl` |
 | `LINK_CREATE_LIMIT_PER_MINUTE` | no | `30` | Link creations allowed per user per minute |
-| `CLICK_BUFFER_MAX` | no | `10000` | Most clicks held in memory before new ones are dropped |
+| `CLICK_BUFFER_MAX` | no | `20000` | Most clicks held in memory before new ones are dropped |
 | `CLICK_FLUSH_INTERVAL_MS` | no | `1000` | How often buffered clicks are written |
 | `CLICK_FLUSH_MAX_BATCH` | no | `500` | Most clicks written in one insert; a full batch is written at once |
 | `CLICK_FLUSH_MAX_ATTEMPTS` | no | `3` | Failed write attempts before a batch of clicks is dropped |
-| `SHUTDOWN_TIMEOUT_MS` | no | `10000` | One deadline for finishing requests, writing buffered clicks and disconnecting on shutdown |
+| `SHUTDOWN_TIMEOUT_MS` | no | `10000` | One deadline for finishing requests, writing buffered clicks, stopping AI work and disconnecting on shutdown |
+| `GEMINI_API_KEY` | no | none | Turns AI analysis on. **Leave it unset for now**: see [Page analysis (AI)](#page-analysis-ai) |
+| `GEMINI_MODEL` | no | `gemini-3.5-flash-lite` | The Gemini model to use |
+| `AI_DAILY_LIMIT_TOTAL` | no | `200` | Gemini calls per UTC day for the whole app, retries included. Limits calls, not cost |
+| `AI_DAILY_LIMIT_PER_USER` | no | `10` | Accepted analysis requests per user per UTC day |
 
 The numeric settings must be positive whole numbers. The root `.env.example` also lists variables planned for later milestones.
 
@@ -211,6 +223,21 @@ The database health check runs `SELECT 1` against PostgreSQL. It returns `200` w
 In development, Vite forwards every request starting with `/api` to the backend on port 5050, so the browser only talks to one origin and no CORS configuration is needed.
 
 > **macOS note:** the backend uses port 5050 rather than 5000 because macOS AirPlay Receiver occupies port 5000. If 5050 is taken, the server exits with a clear error; set a different `PORT` in `server/.env` and update the proxy target in `client/vite.config.ts` to match.
+
+### Web app pages
+
+| Route | Page | Access |
+|---|---|---|
+| `/` | Landing page with live API status | Anyone |
+| `/login` | Log in | Logged out; otherwise goes to the dashboard |
+| `/register` | Create an account | Logged out; otherwise goes to the dashboard |
+| `/dashboard` | Analytics for the whole account | Logged in |
+| `/links` | My Links: create, copy and list links, and choose which appear on your profile | Logged in |
+| `/links/:id/analytics` | Page analysis and analytics for one link | Logged in |
+| `/profile` | Profile editor, with a preview of the published links | Logged in |
+| `/u/:username` | A public link profile | Anyone |
+
+Any other address shows "Page not found". Editing, deleting and setting an expiry for a link work through the API only; the web app has no pages for them yet. See [client/README.md](client/README.md) for the client's structure and tests.
 
 ## Authentication
 
@@ -260,13 +287,13 @@ Logged-in users create and manage short links under `/api/links`. Every route ne
 | `POST /api/links` | `{ "url", "alias"?, "expiresAt"? }` | `201` with the link | `400` invalid body, `409` `"This alias is already taken"`, `429` too many creations |
 | `GET /api/links` | query `limit`? (1–100, default 20), `cursor`? | `200` `{ "links", "nextCursor" }` | `400` invalid query or cursor |
 | `GET /api/links/:id` | none | `200` with the link | `404` `"Link not found"` |
-| `PATCH /api/links/:id` | `{ "url"?, "expiresAt"? }`, at least one | `200` with the updated link | `400` invalid body, `404` `"Link not found"` |
+| `PATCH /api/links/:id` | `{ "url"?, "expiresAt"?, "profileTitle"? }`, at least one | `200` with the updated link | `400` invalid body, `404` `"Link not found"`, `409` profile already shows 50 links, `429` too many title changes |
 | `DELETE /api/links/:id` | none | `204` | `404` `"Link not found"` |
 
-- **A link** is `{ "id", "code", "shortUrl", "originalUrl", "expiresAt", "createdAt" }`. `shortUrl` is `PUBLIC_BASE_URL` followed by `/` and the code. `expiresAt` is an ISO time, or `null` when the link never expires.
+- **A link** is `{ "id", "code", "shortUrl", "originalUrl", "expiresAt", "profileTitle", "createdAt" }`. `shortUrl` is `PUBLIC_BASE_URL` followed by `/` and the code. `expiresAt` is an ISO time, or `null` when the link never expires. `profileTitle` is the link's title on the owner's [public profile](#public-link-profiles), or `null` when it isn't shown there.
 - **Expiry:** `expiresAt` must be an ISO 8601 time with `Z` or an explicit offset (for example `2030-01-01T09:00:00Z` or `2030-01-01T10:00:00+01:00`) and must be in the future; a time without an offset is rejected. `PATCH` can set, extend or shorten it, and `"expiresAt": null` removes it. An expired link still appears in the list and can be extended.
 - **Destination URL:** an absolute `http://` or `https://` URL of at most 2048 characters, without spaces or control characters, and not on SnapURL's own hostname (that would redirect to another short link or loop). It is stored exactly as submitted, after trimming.
-- **Codes:** without an alias, the server generates a random 7-character code of lowercase letters and digits. An alias is 3 to 32 characters of letters, digits and hyphens, cannot start or end with a hyphen, is stored lowercase, and cannot be a reserved word (`api`, `login`, `dashboard` and others listed in `server/src/routes/reserved-paths.ts`). The code never changes: `PATCH` accepts only `url` and `expiresAt`. Unknown fields are rejected.
+- **Codes:** without an alias, the server generates a random 7-character code of lowercase letters and digits. An alias is 3 to 32 characters of letters, digits and hyphens, cannot start or end with a hyphen, is stored lowercase, and cannot be a reserved word (`api`, `login`, `dashboard` and others listed in `server/src/routes/reserved-paths.ts`). The code never changes: `PATCH` accepts only `url`, `expiresAt` and `profileTitle`. Unknown fields are rejected.
 - **Ownership:** users only see and change their own links. A malformed id, a missing link and another user's link all return the same `404`.
 - **Listing** returns the newest links first. When `nextCursor` is not `null`, pass it as `cursor` to get the next page; treat it as an opaque value.
 - **Creation limit:** `LINK_CREATE_LIMIT_PER_MINUTE` (default 30) per user per minute, counted before the body is validated. Over the limit the response is `429` with a `Retry-After` header. Like the auth limits, counts live in the server's memory.
@@ -299,6 +326,108 @@ curl -i -b /tmp/snapurl-session.jar -H 'Origin: http://localhost:5173' -H 'Conte
 curl -i -A 'Mozilla/5.0' http://localhost:5050/my-demo
 ```
 
+## Analytics
+
+Logged-in users can read click reports for one link or for their whole account. Both endpoints need the session cookie. They are `GET` requests, so no `Origin` header is needed.
+
+| Endpoint | Report | Extra field |
+|---|---|---|
+| `GET /api/analytics` | All of your links | `topLinks`: up to 10 `{ "id", "code", "originalUrl", "clicks" }`, most clicks in the period first |
+| `GET /api/analytics/links/:id` | One link | `link`: the link, as in [Links and redirects](#links-and-redirects) |
+
+| Parameter | Values | Default |
+|---|---|---|
+| `timeZone` | `UTC`, or an IANA name such as `Asia/Kolkata`. Abbreviations (`IST`) and offsets (`+05:30`) are refused | required |
+| `days` | a whole number from 1 to 365 | `30` |
+| `interval` | `day`, `week` (starting Monday) or `month` | `day` |
+
+Both return `200` with these fields:
+
+- **`range`:** `{ "timeZone", "from", "to", "interval" }`. The period is the last `days` calendar days in `timeZone`, including today.
+- **`totals`:** `{ "inRange", "allTime" }`.
+- **`series`:** `[{ "date", "clicks" }]`, including periods with 0 clicks. `date` is the first day of the week or month, so the first one can be earlier than `from`. The first and last entries can cover only part of a week or month.
+- **`referrers`:** the top 10 `[{ "referrer", "clicks" }]`. `null` means direct or unknown. **`otherReferrerClicks`** counts the rest.
+- **`devices`** and **`browsers`:** `[{ "name", "clicks" }]`, estimated from the `User-Agent`.
+
+Referrers (with `otherReferrerClicks`), devices and browsers each add up to `totals.inRange`. What the numbers mean, and their limits, is in [docs/analytics-policy.md](docs/analytics-policy.md#what-reports-show).
+
+| Status | When |
+|---|---|
+| `400` `"Invalid query parameters"` | A parameter is missing, invalid or repeated; `issues` says which |
+| `401` `"Authentication required"` | No valid session |
+| `404` `"Link not found"` | The id is malformed, the link doesn't exist, or it belongs to someone else |
+| `429` | More than 60 report requests per user per minute, over both endpoints; see `Retry-After` |
+| `503` `"Server is busy, please try again"` | 2 reports are running and 20 are waiting, across all users; `Retry-After: 5` |
+
+Responses are sent with `Cache-Control: no-store`. A click appears in reports once the buffer has written it, shortly after the redirect.
+
+**Trying it with curl** (logged in, after visiting the `my-demo` link from [Click recording](#click-recording)):
+
+```bash
+curl -i -b /tmp/snapurl-session.jar 'http://localhost:5050/api/analytics?timeZone=Asia/Kolkata&days=7'
+```
+
+For one link, replace `<link-id>` with the `id` returned when you created it:
+
+```bash
+curl -i -b /tmp/snapurl-session.jar 'http://localhost:5050/api/analytics/links/<link-id>?timeZone=Asia/Kolkata&days=7&interval=week'
+```
+
+## Page analysis (AI)
+
+A link's owner can ask for a short AI description of the page the link points to: a summary, a category and up to 5 topics.
+
+> **Turned off for now.** Without `GEMINI_API_KEY`, the web app shows "AI analysis is not available." and the server makes no Gemini calls. Leave the key unset: it is not yet clear that Google's terms allow this product, so real calls are on hold. The feature has been tested with simulated Gemini responses only.
+
+Both endpoints need the session cookie, and `POST` also needs the `Origin` header described in [Authentication](#authentication) (otherwise `403`).
+
+| Endpoint | Request | Success | Expected failures |
+|---|---|---|---|
+| `GET /api/links/:id/analysis` | none | `200` `{ "enabled", "analysis" }` | `404` `"Link not found"` |
+| `POST /api/links/:id/analysis` | no body, or `{}` | `202` with the same fields | `400` invalid body, `404` `"Link not found"`, `429` over a limit, `503` `"Analysis is not available right now"` |
+
+- **`enabled`** is `false` when AI is turned off. **`analysis`** is `null` until the owner has asked for one.
+- **`analysis.job`** is the latest request: `{ "status", "errorCode", "requestedAt", "url", "isCurrent" }`. `status` is `queued`, `running`, `succeeded` or `failed`.
+- **`analysis.result`** is the latest successful result, or `null`: `{ "summary", "category", "topics", "analysedAt", "url", "isCurrent" }`. A later failure doesn't remove it.
+- **`isCurrent`** is `false` when the link's destination has changed since.
+- **Error codes:** `page_unreachable`, `page_refused`, `page_unsupported`, `content_blocked`, `ai_unavailable`, `daily_limit` and `interrupted`.
+- **Limits:** 5 `POST` requests per user per minute, and `AI_DAILY_LIMIT_PER_USER` accepted requests per UTC day. Both answer `429` with `Retry-After`. Asking again while a job is queued or running returns that job and doesn't use the daily limit.
+- **`503`** means AI is turned off, the app's daily limit is reached, or too many jobs are waiting.
+
+**How it works:** `POST` only saves a job in PostgreSQL. A background worker in the same server process fetches the page, extracts its text, sends the text to Gemini and saves the checked result. Creating links and following them never wait for it.
+
+**Safety:** the server only fetches pages from public IP addresses, checks every redirect again, and limits time and size. Page text and AI output are treated as untrusted, and the web app shows results as plain text.
+
+## Public link profiles
+
+A user can publish a page at `/u/:username` with a display name, a short bio and the links they choose.
+
+> **Not ready for unrestricted public use.** Anyone can register without confirming an email address, and a profile puts user-written text and links under the site's name. See [Required before public launch](#required-before-public-launch).
+
+| Endpoint | Who | Request | Success | Expected failures |
+|---|---|---|---|---|
+| `GET /api/profile` | Owner | none | `200` `{ "userId", "profile", "profileUrl", "links" }` | `401` |
+| `PUT /api/profile` | Owner | `{ "username", "displayName", "bio", "isPublic", "basedOn" }`, all required | `200` with the same fields | `400` invalid body, `401`, `403` wrong `Origin`, `409` username taken or too many usernames, `412` profile changed since it was loaded, `429` |
+| `GET /api/profiles/:username` | Anyone | none | `200` `{ "username", "displayName", "bio", "links" }` | `404` `"Profile not found"`, `429` |
+
+- **Private by default.** A profile is visible only after its owner makes it public, and a link only after its owner gives it a title (`profileTitle`). Setting the title to `null` hides the link again; the short link keeps working.
+- **`links`** holds `{ "title", "shortUrl", "destination" }`, newest first. `destination` is the host the link leads to (with an unusual port), never the full URL. Expired links are left out. A profile can have at most 50 titled links, expired ones included.
+- **The same `404`** answers for a private, unknown, old or malformed username. The public endpoint ignores cookies and never returns an email address, a user id, old usernames or analytics.
+- **Usernames** have 3 to 32 lowercase letters, digits and hyphens. Any letter case works in the address. After a change the old address stops working, with no redirect, and the old name stays reserved for its owner. A user can hold at most 4 names, the current one included.
+- **Text:** a display name has at most 50 characters, a bio 300 and a link title 80. Control characters and characters that change the text direction are refused; only a bio may contain line breaks. The web app shows everything as plain text.
+- **`basedOn`** is the `{ "userId", "profile" }` the form was loaded from. If the account or the profile differs by now, the save is refused with `412`, so an old tab can't undo a newer change.
+- **Limits per minute:** 60 public views per address, 10 saves and 30 title changes per user. Counts live in the server's memory.
+- **Search engines** are asked not to list profiles (`noindex`). That is a request, not access control.
+
+### Required before public launch
+
+Profiles must not be opened to unrestricted public use until all of these exist. None of them does yet:
+
+1. A way for visitors to report a profile, and someone who reads the reports.
+2. A takedown that the owner can't undo. Making a profile private is not enough, because its owner can publish it again.
+3. Published rules for acceptable content.
+4. A correct Express `trust proxy` setting, and a decision about the view limiter's capacity. Behind a hosting proxy, all visitors would otherwise share one limit of 60 views per minute.
+
 ## Available scripts
 
 **`server/`**
@@ -316,8 +445,11 @@ curl -i -A 'Mozilla/5.0' http://localhost:5050/my-demo
 | `npm run db:migrate` | Create and apply migrations on the development database (`.env`) |
 | `npm run db:migrate:test` | Apply existing migrations to the test database (`.env.test`) |
 | `npm run db:studio` | Open Prisma Studio, a visual browser for the development database |
+| `npm run seed:analytics` | Add a sample account with 8 links and about 5,000 clicks to the development database; needs `DEMO_PASSWORD` in `.env` |
+| `npm run bench:analytics:seed` | Add the same sample account with 1,000,000 clicks to `snapurl_bench` (`.env.bench`) |
+| `npm run bench:analytics -- <time\|load>` | Measure report speed against a server running on `snapurl_bench`; see [docs/benchmarks.md](docs/benchmarks.md) |
 
-**Integration test safety.** Integration tests empty the `users`, `links` and `clicks` tables before every test, so they only ever run against `snapurl_test`:
+**Integration test safety.** Integration tests empty all the application's tables (users, profiles, links, clicks and AI data) before every test, so they only ever run against `snapurl_test`:
 
 - the test database URL comes only from `server/.env.test`, never from your shell;
 - the run stops before connecting if `.env.test` is missing, does not set `NODE_ENV=test`, names a database other than exactly `snapurl_test`, or points at the same database as `.env`;
@@ -333,6 +465,7 @@ Before each run, the integration setup applies any pending migrations to `snapur
 | `npm run build` | Type-check and build for production into `dist/` |
 | `npm run typecheck` | Type-check without emitting files |
 | `npm run lint` | Run Oxlint |
+| `npm test` | Run the Vitest tests once; no server or database needed |
 | `npm run preview` | Serve the production build locally |
 
 ## Implementation status
@@ -392,13 +525,44 @@ Before each run, the integration setup applies any pending migrations to `snapur
 - Click filtering: prefetch requests, a missing or empty `User-Agent`, and recognized bots (including plain curl) are redirected but not counted.
 - A PostgreSQL-only redirect benchmark, with results in [docs/benchmarks.md](docs/benchmarks.md). Based on it, no redirect cache was added.
 
+### Implemented (Milestone 4A: analytics API)
+
+- Click reports for one link or the whole account, described in [Analytics](#analytics): totals, clicks over time in the viewer's time zone, referrers, devices, browsers and top links.
+- A small built-in device and browser classifier. Raw `User-Agent` values are never returned.
+- Reports read the `clicks` table directly, with no cache or totals table. At most 2 run at once.
+- A covering index on `clicks`, a larger click buffer and faster batch inserts.
+- Performance results in [docs/benchmarks.md](docs/benchmarks.md). One target was missed and accepted as an exception: a small link over 365 days took a median of 72 ms, against a target of under 50 ms.
+
+### Implemented (Milestone 4B: web app)
+
+- Registration, login and logout, with logged-in pages protected in the browser as well as on the server.
+- My Links: create a link, copy it, and page through existing links.
+- Analytics for the whole account and for one link: clicks over time, referrers, devices and browsers, with a choice of period and grouping.
+- Keyboard and screen-reader support: a skip link, focus that moves to the page heading, visible focus outlines and announced errors.
+- Checked in Chrome on a Mac. Safari and physical phones have not been tested. The accepted limitations are listed in [STATE.md](STATE.md).
+
+### Implemented, turned off (Milestone 5: AI link analysis)
+
+- Page analysis on request, described in [Page analysis (AI)](#page-analysis-ai), with its section on the link page.
+- A page fetcher that refuses private and special-purpose addresses, and a streaming HTML text extractor (`htmlparser2`).
+- A job queue in PostgreSQL with retries, crash recovery and daily limits; no extra service is needed.
+- A migration adding `link_analyses` (one job and its latest result per link) and `ai_usage_counters` (daily use).
+- Unit, integration and client tests with simulated pages and Gemini responses. The web app was also checked in Chrome against the real backend with AI turned off.
+- **Not done:** any real Gemini call. What is still unverified is listed in [STATE.md](STATE.md).
+
+### Implemented, not ready for public launch (Milestone 6: public link profiles)
+
+- A profile editor, controls on My Links for choosing and naming published links, and the public page, described in [Public link profiles](#public-link-profiles).
+- A migration adding the `profiles` table and `links.profile_title`.
+- Unit, integration and client tests. The public API had an independent security review.
+- The profile editor was checked in Chrome and with VoiceOver against the real backend. The My Links controls and the public page were checked in Chrome with simulated API responses only.
+- **Not done:** the safeguards under [Required before public launch](#required-before-public-launch).
+- **Not tested:** the My Links controls and the public page against the real server or with VoiceOver. These gaps were accepted and are listed in [STATE.md](STATE.md).
+
 ### Planned milestones
 
-None of the following features exist yet.
+This doesn't exist yet.
 
-4. **Analytics (next):** click statistics and charts with Recharts.
-5. **AI link analysis:** asynchronous analysis of destination pages with Google Gemini. Redirects never depend on the AI service.
-6. **Public link profiles.**
 7. **Deployment:** Vercel and Railway (subject to verification).
 
 Other ideas from earlier planning, such as QR code generation and geo-location tracking, are not yet scheduled.

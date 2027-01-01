@@ -121,12 +121,27 @@ const envSchema = databaseEnvSchema
         .default(30),
     ),
     // Click buffer (Milestone 3, M5, D3).
-    CLICK_BUFFER_MAX: positiveInteger(10_000),
+    CLICK_BUFFER_MAX: positiveInteger(20_000),
     CLICK_FLUSH_INTERVAL_MS: positiveInteger(1_000),
     CLICK_FLUSH_MAX_BATCH: positiveInteger(500),
     CLICK_FLUSH_MAX_ATTEMPTS: positiveInteger(3),
     // Graceful shutdown (Milestone 3, M6): one deadline for requests, the click drain and the disconnect.
     SHUTDOWN_TIMEOUT_MS: positiveInteger(10_000),
+    // Google Gemini (Milestone 5, C4). Optional: without a key, AI analysis is off.
+    // The key is sent as an HTTP header, so only visible ASCII characters are allowed.
+    GEMINI_API_KEY: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .regex(/^[!-~]+$/, { error: "must contain only visible ASCII characters, without spaces" })
+        .refine((value) => !isPlaceholderSecret(value), { error: "must not be a placeholder value" })
+        .optional(),
+    ),
+    GEMINI_MODEL: z.preprocess(emptyToUndefined, z.string().default("gemini-3.5-flash-lite")),
+    // Gemini requests per UTC day for the whole app, retries included. It limits calls, not money.
+    AI_DAILY_LIMIT_TOTAL: positiveInteger(200),
+    // Accepted analysis requests per user per UTC day. Automatic retries are free to the user.
+    AI_DAILY_LIMIT_PER_USER: positiveInteger(10),
   })
   // Both origins depend on NODE_ENV: required in production, a local default elsewhere.
   .superRefine((env, ctx) => {

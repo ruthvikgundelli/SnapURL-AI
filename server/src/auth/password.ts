@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
+import { createConcurrencyLimit } from "../lib/concurrency-limit.js";
 
 // Password hashing with Node's built-in scrypt: a deliberately slow,
 // memory-hard function, so guessing passwords from a stolen database is costly.
@@ -120,7 +121,8 @@ export function createPasswordHasher(options: PasswordHasherOptions = {}): Passw
   }
 
   const derive = options.scrypt ?? nodeScrypt;
-  const limit = createConcurrencyLimit(maxConcurrent, maxQueue);
+  // shortcut: per-process cap, tune to the host's memory at deployment (Milestone 7).
+  const limit = createConcurrencyLimit(maxConcurrent, maxQueue, () => new PasswordHasherBusyError());
 
   const deriveKey = (password: string, salt: Buffer, keylen: number, cost: ScryptParams) =>
     limit(() =>
@@ -249,32 +251,4 @@ function nodeScrypt(
   return new Promise((resolve, reject) => {
     scrypt(password, salt, keylen, options, (error, key) => (error ? reject(error) : resolve(key)));
   });
-}
-
-// A small semaphore: at most `maxConcurrent` tasks run at once, at most
-// `maxQueue` wait, and anything beyond that is rejected immediately.
-// shortcut: per-process cap, tune to the host's memory at deployment (Milestone 7).
-function createConcurrencyLimit(maxConcurrent: number, maxQueue: number) {
-  let active = 0;
-  const waiting: Array<() => void> = [];
-
-  const release = () => {
-    const next = waiting.shift();
-    if (next) next(); // hand the slot straight to the next waiter
-    else active -= 1;
-  };
-
-  return async <T>(task: () => Promise<T>): Promise<T> => {
-    if (active < maxConcurrent) {
-      active += 1;
-    } else {
-      if (waiting.length >= maxQueue) throw new PasswordHasherBusyError();
-      await new Promise<void>((resolve) => waiting.push(resolve));
-    }
-    try {
-      return await task();
-    } finally {
-      release();
-    }
-  };
 }

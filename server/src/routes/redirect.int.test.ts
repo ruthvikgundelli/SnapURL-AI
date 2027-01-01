@@ -4,8 +4,10 @@ import { getTestPrisma, resetDatabase } from "../../test/test-db.js";
 import { createApp, type AuthConfig } from "../app.js";
 import { SESSION_COOKIE_NAME } from "../auth/cookies.js";
 import { signSessionToken } from "../auth/tokens.js";
-import { createClickBuffer, type ClickEvent } from "../clicks/click-buffer.js";
+import { createClickBuffer, insertClicks, type BufferedClick, type ClickEvent } from "../clicks/click-buffer.js";
+import { createPrismaClient } from "../db/create-prisma.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
+import { uuidv7 } from "../lib/uuidv7.js";
 
 const APP_ORIGIN = "http://localhost:5173";
 const PUBLIC_BASE_URL = "https://snap.example";
@@ -257,5 +259,185 @@ describe("GET /:code redirect (real snapurl_test database)", () => {
       expect(record).toHaveBeenCalledTimes(1);
       expect(record.mock.calls[0]?.[0]).toMatchObject({ linkId: link.id, userAgent: BROWSER_UA });
     });
+  });
+});
+
+// The buffer's insert must behave exactly like the Prisma createMany it replaced,
+// so every test runs against both: createMany is the reference.
+const INSERTERS: [string, (prisma: PrismaClient, batch: BufferedClick[]) => Promise<number>][] = [
+  [
+    "createMany (reference)",
+    async (prisma, batch) => (await prisma.click.createMany({ data: batch, skipDuplicates: true })).count,
+  ],
+  ["insertClicks", (prisma, batch) => insertClicks(prisma, batch)],
+];
+
+describe.each(INSERTERS)("click batch insert: %s (real snapurl_test database)", (_name, insert) => {
+  let prisma: PrismaClient;
+  let linkId: string;
+  let otherLinkId: string;
+
+  beforeAll(async () => {
+    prisma = await getTestPrisma();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    const user = await prisma.user.create({ data: { email: "clicks@example.com", passwordHash: "not-a-real-hash" } });
+    const newLink = (shortCode: string) =>
+      prisma.link.create({ data: { userId: user.id, shortCode, originalUrl: "https://example.com/" } });
+    linkId = (await newLink("clicks1")).id;
+    otherLinkId = (await newLink("clicks2")).id;
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  const click = (overrides: Partial<BufferedClick> = {}): BufferedClick => ({
+    id: uuidv7(),
+    linkId,
+    clickedAt: new Date("2026-03-01T10:20:30.123Z"),
+    referrer: "https://news.example",
+    userAgent: "Mozilla/5.0",
+    country: null,
+    ...overrides,
+  });
+  const byId = (a: BufferedClick, b: BufferedClick) => a.id.localeCompare(b.id);
+  const stored = async () => (await prisma.click.findMany()).sort(byId);
+
+  it("writes 500 clicks with every field in its own row, and returns 500", async () => {
+    const batch = Array.from({ length: 500 }, (_, i) =>
+      click({
+        linkId: i % 3 === 0 ? otherLinkId : linkId,
+        clickedAt: new Date(Date.UTC(2026, 0, 1) + i * 86_400_007),
+        referrer: i % 4 === 0 ? null : `https://site-${i}.example`,
+        userAgent: i % 5 === 0 ? null : `Agent/${i}`,
+        country: i % 2 === 0 ? "IN" : null,
+      }),
+    );
+
+    expect(await insert(prisma, batch)).toBe(500);
+
+    expect(await stored()).toEqual([...batch].sort(byId));
+  });
+
+  it("stores null referrers and User-Agents as NULL, even when a whole batch is null", async () => {
+    const batch = [click({ referrer: null, userAgent: null }), click({ referrer: null, userAgent: null })];
+
+    expect(await insert(prisma, batch)).toBe(2);
+
+    expect(await prisma.click.count({ where: { referrer: null, userAgent: null, country: null } })).toBe(2);
+  });
+
+  // Characters with a meaning in SQL or in PostgreSQL's array syntax.
+  it.each(["NULL", "null", "", " ", '{a,"b"}', "a,b", "back\\slash", `it's "quoted"`, "'); DROP TABLE clicks; --", "$1", "é😀", "tab\tline\n"])(
+    "stores %j as plain text",
+    async (text) => {
+      const batch = [click({ referrer: text, userAgent: text }), click({ referrer: null, userAgent: text })].sort(byId);
+
+      expect(await insert(prisma, batch)).toBe(2);
+
+      expect(await stored()).toEqual(batch);
+    },
+  );
+
+  it("keeps timestamps to the millisecond, in UTC", async () => {
+    const times = ["1970-01-01T00:00:00.001Z", "2026-03-29T01:00:00.999Z", "2026-12-31T23:59:59.999Z", "2028-02-29T12:00:00.000Z"];
+
+    await insert(prisma, times.map((time) => click({ clickedAt: new Date(time) })));
+
+    const rows = await prisma.$queryRaw<{ time: string }[]>`
+      SELECT to_char(clicked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS time FROM clicks ORDER BY clicked_at`;
+    expect(rows.map((row) => row.time)).toEqual(times.map((time) => time.replace("Z", "000")));
+  });
+
+  it("skips ids that are already stored, keeps the stored row, and counts only new rows", async () => {
+    const first = click({ userAgent: "original" });
+    expect(await insert(prisma, [first])).toBe(1);
+    const second = click();
+
+    expect(await insert(prisma, [{ ...first, userAgent: "changed" }, second])).toBe(1);
+    expect(await insert(prisma, [first, second])).toBe(0);
+
+    expect(await stored()).toEqual([first, second].sort(byId));
+  });
+
+  it("keeps the first of two clicks with the same id in one batch", async () => {
+    const first = click({ userAgent: "first" });
+
+    expect(await insert(prisma, [first, { ...first, userAgent: "second" }])).toBe(1);
+
+    expect(await stored()).toEqual([first]);
+  });
+
+  it("fails with P2003 and writes nothing when one link was deleted", async () => {
+    await prisma.link.delete({ where: { id: otherLinkId } });
+
+    await expect(insert(prisma, [click(), click({ linkId: otherLinkId }), click()])).rejects.toMatchObject({
+      name: "PrismaClientKnownRequestError",
+      code: "P2003",
+    });
+
+    expect(await prisma.click.count()).toBe(0);
+  });
+
+  it("fails with another error, and writes nothing, when a value is too long for its column", async () => {
+    const error: unknown = await insert(prisma, [click(), click({ userAgent: "x".repeat(513) })]).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ name: "PrismaClientKnownRequestError" });
+    expect(error).not.toMatchObject({ code: "P2003" });
+    expect(await prisma.click.count()).toBe(0);
+  });
+
+  // The whole buffer over the same database: the deleted link's clicks go, the rest are written.
+  it("the buffer drops only the deleted link's clicks and writes the rest on the next flush", async () => {
+    const log = vi.fn();
+    const buffer = createClickBuffer({ prisma, maxHeld: 100, flushIntervalMs: 60_000, maxBatch: 100, maxAttempts: 1, log });
+    for (const id of [linkId, otherLinkId, linkId]) buffer.record(click({ linkId: id }));
+    await prisma.link.delete({ where: { id: otherLinkId } });
+
+    await buffer.flush();
+    await buffer.flush();
+
+    expect(buffer.stats()).toMatchObject({ written: 2, droppedMissingLink: 1, droppedAfterRetries: 0, held: 0 });
+    expect(await prisma.click.count({ where: { linkId } })).toBe(2);
+    expect(log.mock.calls).toEqual([
+      ["Click buffer: dropped 1 clicks for deleted links (PrismaClientKnownRequestError: P2003)"],
+    ]);
+  });
+});
+
+// Real errors, so a change in Prisma's error shape fails here. Each batch is still
+// retried once and then dropped; only the log line says what went wrong.
+describe("click buffer diagnostics for failed inserts", () => {
+  async function dropLog(prisma: PrismaClient, userAgent: string): Promise<unknown[][]> {
+    const log = vi.fn();
+    const buffer = createClickBuffer({ prisma, maxHeld: 100, flushIntervalMs: 60_000, maxBatch: 100, maxAttempts: 2, log });
+    buffer.record({ linkId: uuidv7(), clickedAt: new Date(), referrer: null, userAgent, country: null });
+
+    await buffer.flush();
+    expect(buffer.stats()).toMatchObject({ held: 1, droppedAfterRetries: 0 });
+    expect(log).not.toHaveBeenCalled();
+    await buffer.flush();
+
+    expect(buffer.stats()).toMatchObject({ held: 0, droppedAfterRetries: 1, written: 0 });
+    await prisma.$disconnect();
+    return log.mock.calls;
+  }
+
+  it("names an unreachable database", async () => {
+    // Nothing listens on port 1, so the connection is refused.
+    const unreachable = createPrismaClient("postgresql://nobody:nothing@127.0.0.1:1/none");
+
+    expect(await dropLog(unreachable, "Mozilla/5.0")).toEqual([
+      ["Click buffer: dropped 1 clicks after 2 failed attempts (PrismaClientKnownRequestError: P2010, DatabaseNotReachable)"],
+    ]);
+  });
+
+  it("names a rejected value with its SQLSTATE, without the value", async () => {
+    expect(await dropLog(await getTestPrisma(), "x".repeat(513))).toEqual([
+      ["Click buffer: dropped 1 clicks after 2 failed attempts (PrismaClientKnownRequestError: P2010, LengthMismatch 22001)"],
+    ]);
   });
 });

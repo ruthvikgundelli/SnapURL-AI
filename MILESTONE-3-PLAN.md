@@ -379,7 +379,7 @@ Why this order:
     - 31 creates → 429
     - Ctrl+C under light load → ordered shutdown logs with counters
   - a secret scan of added lines (as in Milestone 2 Task 8)
-  - an independent read-only review agent on the MUST diff
+  - an independent automated read-only review of the MUST diff
 - **Commit:** `docs: document links, redirects and click recording`
 
 ---
